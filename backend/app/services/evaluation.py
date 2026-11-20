@@ -1,6 +1,7 @@
 """RAG 评测：检索命中、召回、MRR、关键词覆盖与忠实度指标计算。"""
 from __future__ import annotations
 
+import re
 import time
 
 from sqlalchemy import select
@@ -12,8 +13,11 @@ from app.db.models import Document, EvalCase, EvalRun
 
 logger = get_logger(__name__)
 
-#: 答案中出现该片段即视为“知识库未检索到相关规定”，忠实度按未命中处理
+#: 答案中出现该片段即视为模型主动声明“知识库未检索到相关规定”（属于正确行为，单独统计）
 NO_ANSWER_MARK = "未检索到"
+
+#: 答案中的引用标记，形如 [S1]
+CITATION_RE = re.compile(r"\[S(\d+)\]")
 
 
 def resolve_expected_targets(db: Session, case: EvalCase) -> tuple[set[str], set[str]]:
@@ -118,6 +122,8 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
         "retrieved": len(chunks),
         "citation_count": 0,
         "faithfulness": None,
+        "citation_coverage": None,
+        "abstained": False,
         "answer": "",
         "error": "",
     }
@@ -133,9 +139,18 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
                 top_k=settings.context_top_k,
                 use_rerank=False,
             )
+            answer_text = answer.answer or ""
             detail["citation_count"] = len(answer.citations or [])
-            detail["answer"] = (answer.answer or "")[:500]
-            detail["faithfulness"] = 0.0 if NO_ANSWER_MARK in (answer.answer or "") else 1.0
+            detail["answer"] = answer_text[:500]
+
+            # 忠实度口径：答案是否用 [Sn] 标注了检索到的片段（且编号有效）
+            markers = CITATION_RE.findall(answer_text)
+            valid_indexes = {str(item.get("index")) for item in (answer.citations or [])}
+            used = [mark for mark in markers if mark in valid_indexes]
+            detail["faithfulness"] = 1.0 if used else 0.0
+            detail["citation_coverage"] = round(len(used) / len(markers), 4) if markers else 0.0
+            # 模型主动声明依据不足，属于期望行为，单独统计不计入忠实度
+            detail["abstained"] = NO_ANSWER_MARK in answer_text
         except Exception as exc:  # noqa: BLE001 - 单条用例失败不影响整体评测
             logger.exception("评测用例生成答案失败 case_id=%s: %s", case.id, exc)
             detail["error"] = str(exc)[:300]
@@ -193,6 +208,8 @@ def run_evaluation(db: Session, limit: int = 50, with_answer: bool = True) -> di
         "mrr": _average([d["mrr"] for d in details]),
         "keyword_coverage": _average([d["keyword_coverage"] for d in details]),
         "faithfulness": _average(faithfulness),
+        "citation_coverage": _average([d.get("citation_coverage", 0.0) for d in details]),
+        "abstain_rate": _average([1.0 if d.get("abstained") else 0.0 for d in details]),
         "avg_latency_ms": _average([d["latency_ms"] for d in details]),
         "avg_citation_count": _average([d["citation_count"] for d in details]),
         "top_k": settings.retrieval_top_k,

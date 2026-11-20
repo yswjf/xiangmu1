@@ -71,9 +71,11 @@ export async function render(container) {
   function renderMetrics(metrics) {
     clear(metricsBox);
     const recall = pickMetric(metrics, ['recall_at_k', 'recall@k', 'recall', 'recall_at_5', 'recall_at_10']);
-    const hitRate = pickMetric(metrics, ['hit_rate', 'hitRate', 'hit', 'accuracy']);
+    const hitRate = pickMetric(metrics, ['hit_at_k', 'hit_rate', 'hitRate', 'hit', 'accuracy']);
     const mrr = pickMetric(metrics, ['mrr', 'MRR', 'mean_reciprocal_rank']);
     const coverage = pickMetric(metrics, ['keyword_coverage', 'keywordCoverage', 'coverage', 'keyword_hit_rate']);
+    const faithfulness = pickMetric(metrics, ['faithfulness', 'faithful_rate', 'citation_valid_rate']);
+    const citationCoverage = pickMetric(metrics, ['citation_coverage', 'citationCoverage']);
     const latency = pickMetric(metrics, ['avg_latency_ms', 'avg_elapsed_ms', 'avg_latency', 'latency_ms', 'avg_duration_ms']);
     const total = pickMetric(metrics, ['total', 'count', 'cases', 'total_cases']);
 
@@ -82,6 +84,8 @@ export async function render(container) {
       { label: 'Hit Rate', value: pctText(hitRate), kind: 'ok', foot: '至少命中一条的用例比例' },
       { label: 'MRR', value: fmtNum(mrr, 3), kind: '', foot: '倒数排名平均' },
       { label: '关键词覆盖率', value: pctText(coverage), kind: 'warn', foot: '期望关键词被回答覆盖比例' },
+      { label: '引用标注有效率', value: pctText(faithfulness), kind: 'ok', foot: '回答用 [Sn] 标注了检索片段' },
+      { label: '引用编号有效率', value: pctText(citationCoverage), kind: '', foot: '回答中的引用编号指向真实召回' },
       { label: '平均耗时', value: latency === null ? '-' : `${fmtNum(latency, 0)} ms`, kind: '', foot: '单条用例端到端' },
     ];
     cards.forEach((c) => {
@@ -212,7 +216,7 @@ export async function render(container) {
             key: 'hit_rate',
             title: 'Hit Rate',
             align: 'right',
-            render: (r) => pctText(pickMetric(r.metrics, ['hit_rate', 'hitRate', 'hit'], null)),
+            render: (r) => pctText(pickMetric(r.metrics, ['hit_at_k', 'hit_rate', 'hitRate', 'hit'], null)),
           },
           {
             key: 'mrr',

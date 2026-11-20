@@ -1,0 +1,122 @@
+"""应用配置：全部通过环境变量 / .env 注入，禁止硬编码密钥。"""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BASE_DIR = Path(__file__).resolve().parents[2]  # backend/
+REPO_DIR = BASE_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(REPO_DIR / ".env", BASE_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # ---------- 基础 ----------
+    app_name: str = "制造业智能质检与质量报告系统"
+    app_env: str = Field(default="dev", alias="APP_ENV")
+    debug: bool = False
+    api_prefix: str = "/api/v1"
+    cors_origins: str = "*"
+
+    # ---------- 数据层 ----------
+    postgres_user: str = "mfgqc"
+    postgres_password: str = "mfgqc"
+    postgres_db: str = "mfgqc"
+    postgres_host: str = "db"
+    postgres_port: int = 5432
+    database_url: str = ""  # 留空则按上面的分项拼接
+
+    redis_url: str = "redis://redis:6379/0"
+    celery_broker_url: str = ""
+    celery_result_backend: str = ""
+
+    # ---------- 认证 ----------
+    jwt_secret: str = "please-change-this-jwt-secret-to-a-random-32-bytes-plus-string"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60 * 12
+    bootstrap_admin_username: str = "admin"
+    bootstrap_admin_password: str = "admin12345"
+
+    # ---------- 大模型（DeepSeek，OpenAI 兼容协议） ----------
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+    llm_model: str = "deepseek-chat"
+    llm_reasoner_model: str = "deepseek-reasoner"
+    llm_temperature: float = 0.2
+    llm_max_tokens: int = 2048
+    llm_timeout: float = 60.0
+    llm_max_retries: int = 2
+    # 供 LLM 内部调用时区分"演示模式"（无 key 时的降级提示词）
+    llm_mock_enabled: bool = True
+
+    # ---------- 向量 / Embedding ----------
+    # local: 本地 sentence-transformers（BAAI/bge-small-zh-v1.5）
+    # openai: 任意 OpenAI 兼容 embedding 接口（SiliconFlow / DashScope / Ollama）
+    # hashing: 纯离线字符 n-gram 哈希向量（无模型依赖的降级方案）
+    embedding_provider: str = "local"
+    embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    embedding_dim: int = 512
+    embedding_batch_size: int = 16
+    embedding_api_base: str = ""
+    embedding_api_key: str = ""
+    hf_endpoint: str = "https://hf-mirror.com"
+    models_dir: str = "/models"
+
+    # ---------- 检索 ----------
+    chunk_size: int = 600
+    chunk_overlap: int = 100
+    retrieval_top_k: int = 20
+    rerank_top_k: int = 6
+    rerank_candidate_k: int = 8  # 送入重排的候选片段数（CPU 上重排较慢，需要限量）
+    context_top_k: int = 6
+    rerank_enabled: bool = True
+    rerank_model: str = "BAAI/bge-reranker-base"
+    rrf_k: int = 60
+
+    # ---------- 缓存 ----------
+    cache_ttl: int = 600
+
+    # ---------- 路径 ----------
+    data_dir: str = "/data"
+    upload_dir: str = "/data/uploads"
+    web_dir: str = str(BASE_DIR / "web")
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return (
+            f"postgresql+psycopg://{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+
+    @property
+    def broker_url(self) -> str:
+        return self.celery_broker_url or self.redis_url
+
+    @property
+    def result_backend(self) -> str:
+        return self.celery_result_backend or self.redis_url
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        raw = self.cors_origins.strip()
+        if raw == "*":
+            return ["*"]
+        return [o.strip() for o in raw.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

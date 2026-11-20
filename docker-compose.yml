@@ -1,0 +1,145 @@
+# 制造业智能质检与质量报告系统 —— 一键本地部署
+# 用法：cp .env.example .env 然后 docker compose up -d --build
+# 国内网络可设置 IMAGE_PREFIX=docker.m.daocloud.io/ 走镜像加速
+services:
+  db:
+    image: ${IMAGE_PREFIX:-}pgvector/pgvector:pg16
+    container_name: mfgqc-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mfgqc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mfgqc}
+      POSTGRES_DB: ${POSTGRES_DB:-mfgqc}
+      TZ: Asia/Shanghai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mfgqc} -d ${POSTGRES_DB:-mfgqc}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - mfgqc
+
+  redis:
+    image: ${IMAGE_PREFIX:-}redis:7-alpine
+    container_name: mfgqc-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - mfgqc
+
+  api:
+    build:
+      context: ./backend
+      args:
+        IMAGE_PREFIX: ${IMAGE_PREFIX:-}
+        INSTALL_ML: ${INSTALL_ML:-1}
+    image: mfg-qc-api:latest
+    container_name: mfgqc-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-mfgqc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mfgqc}
+      POSTGRES_DB: ${POSTGRES_DB:-mfgqc}
+      REDIS_URL: redis://redis:6379/0
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-512}
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+      RERANK_ENABLED: ${RERANK_ENABLED:-true}
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-admin12345}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      DATA_DIR: /data
+      UPLOAD_DIR: /data/uploads
+      MODELS_DIR: /models
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/data
+      - models:/models
+      - ./web:/app/web:ro
+    ports:
+      - "${API_PORT:-8000}:8000"
+    command: >
+      sh -c "python scripts/download_models.py && uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers"
+    networks:
+      - mfgqc
+
+  worker:
+    build:
+      context: ./backend
+      args:
+        IMAGE_PREFIX: ${IMAGE_PREFIX:-}
+        INSTALL_ML: ${INSTALL_ML:-1}
+    image: mfg-qc-api:latest
+    container_name: mfgqc-worker
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-mfgqc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mfgqc}
+      POSTGRES_DB: ${POSTGRES_DB:-mfgqc}
+      REDIS_URL: redis://redis:6379/0
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-512}
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+      RERANK_ENABLED: ${RERANK_ENABLED:-true}
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      DATA_DIR: /data
+      UPLOAD_DIR: /data/uploads
+      MODELS_DIR: /models
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/data
+      - models:/models
+    command: ["celery", "-A", "app.workers.celery_app.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    # worker 不提供 HTTP 服务，沿用镜像里的健康检查会一直失败，这里显式关闭
+    healthcheck:
+      disable: true
+    networks:
+      - mfgqc
+
+volumes:
+  pgdata:
+  redisdata:
+  models:
+
+networks:
+  mfgqc:
+    driver: bridge

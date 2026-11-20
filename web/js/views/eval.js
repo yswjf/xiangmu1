@@ -1,0 +1,292 @@
+/**
+ * views/eval.js —— 评测看板
+ * 接口：/eval/run（POST）、/eval/runs（GET）、/eval/runs/{id}（GET）、/eval/cases（GET）
+ * 功能：触发评测、展示指标卡片（Recall@k / Hit Rate / MRR / 关键词覆盖率 / 平均耗时）、
+ *       明细表（每条用例的命中情况、召回文档、生成答案片段）、历史评测运行列表。
+ */
+import { get, post } from '../api.js';
+import {
+  el, clear, toast, dataTable, emptyState, skeleton,
+  badge, fmtNum, fmtDateTime, truncate,
+} from '../ui.js';
+
+/**
+ * 从指标字典中按候选键名取值
+ * @param {object} metrics 指标字典
+ * @param {string[]} keys 候选键
+ * @param {*} fallback 默认值
+ */
+function pickMetric(metrics, keys, fallback = null) {
+  if (!metrics || typeof metrics !== 'object') return fallback;
+  for (const key of keys) {
+    if (metrics[key] !== undefined && metrics[key] !== null) return metrics[key];
+  }
+  return fallback;
+}
+
+/** 把 0~1 的比例统一为百分比展示 */
+function pctText(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '-';
+  return `${(n <= 1 ? n * 100 : n).toFixed(1)}%`;
+}
+
+/**
+ * 渲染评测看板视图
+ * @param {HTMLElement} container 视图容器
+ */
+export async function render(container) {
+  clear(container);
+
+  let runs = [];
+  let cases = [];
+
+  /* ---------------- 页面头 ---------------- */
+  const runBtn = el('button', { class: 'btn btn-sm btn-primary', type: 'button' }, '运行评测');
+  container.appendChild(el('div', { class: 'page-head' }, [
+    el('div', {}, [
+      el('div', { class: 'page-title', text: '评测看板' }),
+      el('div', { class: 'page-sub', text: '对检索增强问答链路做端到端评测，跟踪 Recall@k / Hit Rate / MRR 等指标' }),
+    ]),
+    el('div', { class: 'page-actions' }, [runBtn]),
+  ]));
+
+  /* ---------------- 指标卡片区 ---------------- */
+  const metricsBox = el('div', { class: 'kpi-grid', style: { marginBottom: '16px' } });
+  const detailCard = el('div', { class: 'card' });
+  const historyCard = el('div', { class: 'card', style: { marginTop: '16px' } });
+
+  container.appendChild(el('div', { class: 'stack' }, [
+    metricsBox,
+    detailCard,
+    historyCard,
+  ]));
+
+  /* ---------------- 指标渲染 ---------------- */
+
+  /**
+   * 渲染指标卡片
+   * @param {object} metrics 指标字典
+   */
+  function renderMetrics(metrics) {
+    clear(metricsBox);
+    const recall = pickMetric(metrics, ['recall_at_k', 'recall@k', 'recall', 'recall_at_5', 'recall_at_10']);
+    const hitRate = pickMetric(metrics, ['hit_rate', 'hitRate', 'hit', 'accuracy']);
+    const mrr = pickMetric(metrics, ['mrr', 'MRR', 'mean_reciprocal_rank']);
+    const coverage = pickMetric(metrics, ['keyword_coverage', 'keywordCoverage', 'coverage', 'keyword_hit_rate']);
+    const latency = pickMetric(metrics, ['avg_latency_ms', 'avg_elapsed_ms', 'avg_latency', 'latency_ms', 'avg_duration_ms']);
+    const total = pickMetric(metrics, ['total', 'count', 'cases', 'total_cases']);
+
+    const cards = [
+      { label: 'Recall@k', value: pctText(recall), kind: 'info', foot: '期望文档被召回比例' },
+      { label: 'Hit Rate', value: pctText(hitRate), kind: 'ok', foot: '至少命中一条的用例比例' },
+      { label: 'MRR', value: fmtNum(mrr, 3), kind: '', foot: '倒数排名平均' },
+      { label: '关键词覆盖率', value: pctText(coverage), kind: 'warn', foot: '期望关键词被回答覆盖比例' },
+      { label: '平均耗时', value: latency === null ? '-' : `${fmtNum(latency, 0)} ms`, kind: '', foot: '单条用例端到端' },
+    ];
+    cards.forEach((c) => {
+      metricsBox.appendChild(el('div', { class: `kpi ${c.kind}`.trim() }, [
+        el('div', { class: 'kpi-label', text: c.label }),
+        el('div', { class: 'kpi-value', text: c.value }),
+        el('div', { class: 'kpi-foot', text: c.foot }),
+      ]));
+    });
+    if (total !== null) {
+      metricsBox.appendChild(el('div', { class: 'kpi' }, [
+        el('div', { class: 'kpi-label', text: '评测用例数' }),
+        el('div', { class: 'kpi-value', text: String(total) }),
+        el('div', { class: 'kpi-foot', text: '本次参与评测的用例' }),
+      ]));
+    }
+  }
+
+  /* ---------------- 明细渲染 ---------------- */
+
+  /**
+   * 渲染评测明细表
+   * @param {Array} details 明细数组
+   */
+  function renderDetails(details) {
+    clear(detailCard);
+    detailCard.appendChild(el('div', { class: 'card-head' }, [
+      el('div', { class: 'card-title', text: `评测明细（${details.length}）` }),
+    ]));
+
+    if (!details.length) {
+      detailCard.appendChild(el('div', { class: 'card-body' }, emptyState('暂无评测明细', '点击右上角「运行评测」生成')));
+      return;
+    }
+
+    const table = dataTable({
+      columns: [
+        {
+          key: 'question',
+          title: '评测问题',
+          render: (r) => {
+            const box = el('div');
+            box.appendChild(el('div', { class: 'ellipsis', style: { maxWidth: '320px' }, text: r.question || '-' }));
+            if (r.category) box.appendChild(el('div', { class: 'tag-inline', text: r.category }));
+            return box;
+          },
+        },
+        {
+          key: 'hit',
+          title: '命中',
+          align: 'center',
+          render: (r) => {
+            const hit = r.hit ?? r.hit_flag ?? r.is_hit ?? r.success;
+            if (hit === true) return badge('命中', 'ok');
+            if (hit === false) return badge('未命中', 'danger');
+            return badge('-', 'muted');
+          },
+        },
+        {
+          key: 'recalled',
+          title: '召回文档',
+          render: (r) => {
+            const docs = r.recalled_docs || r.recall_docs || r.retrieved_docs || r.documents || [];
+            if (Array.isArray(docs) && docs.length) {
+              return el('div', {}, docs.slice(0, 4).map((d) => el('div', { class: 'tag-inline', text: typeof d === 'string' ? d : (d.title || d.doc_title || d.id || '-') })));
+            }
+            return el('span', { class: 'muted', text: '-' });
+          },
+        },
+        {
+          key: 'answer',
+          title: '生成答案片段',
+          render: (r) => el('div', { class: 'tag-inline', style: { maxWidth: '380px' }, text: truncate(r.answer || r.generated_answer || r.response || '', 120) }),
+        },
+        {
+          key: 'keywords',
+          title: '关键词',
+          render: (r) => {
+            const kws = r.expected_keywords || r.keywords || [];
+            const hitKw = r.hit_keywords || r.matched_keywords || [];
+            if (!Array.isArray(kws) || !kws.length) return el('span', { class: 'muted', text: '-' });
+            return el('div', { class: 'row', style: { gap: '4px' } }, kws.slice(0, 6).map((k) => {
+              const hitSet = new Set((hitKw || []).map(String));
+              return badge(k, hitSet.size && hitSet.has(String(k)) ? 'ok' : 'muted');
+            }));
+          },
+        },
+        {
+          key: 'latency',
+          title: '耗时',
+          align: 'right',
+          render: (r) => {
+            const v = r.elapsed_ms ?? r.latency_ms ?? r.duration_ms;
+            return el('span', { class: 'mono', text: v === undefined || v === null ? '-' : `${Math.round(Number(v))} ms` });
+          },
+        },
+      ],
+      rows: details,
+      empty: '暂无评测明细',
+    });
+    detailCard.appendChild(el('div', { class: 'card-body tight' }, table));
+  }
+
+  /* ---------------- 历史运行 ---------------- */
+
+  /** 载入历史评测运行 */
+  async function loadRuns() {
+    clear(historyCard);
+    historyCard.appendChild(el('div', { class: 'card-head' }, el('div', { class: 'card-title', text: '历史评测运行' })));
+    historyCard.appendChild(el('div', { class: 'card-body' }, skeleton(4)));
+    try {
+      runs = (await get('/eval/runs')) || [];
+      clear(historyCard);
+      historyCard.appendChild(el('div', { class: 'card-head' }, [
+        el('div', { class: 'card-title', text: `历史评测运行（${runs.length}）` }),
+      ]));
+      const table = dataTable({
+        columns: [
+          { key: 'name', title: '运行名称', render: (r) => r.name || r.id },
+          { key: 'created_at', title: '时间', render: (r) => fmtDateTime(r.created_at), className: 'dim' },
+          {
+            key: 'metrics',
+            title: 'Recall@k',
+            align: 'right',
+            render: (r) => pctText(pickMetric(r.metrics, ['recall_at_k', 'recall@k', 'recall'], null)),
+          },
+          {
+            key: 'hit_rate',
+            title: 'Hit Rate',
+            align: 'right',
+            render: (r) => pctText(pickMetric(r.metrics, ['hit_rate', 'hitRate', 'hit'], null)),
+          },
+          {
+            key: 'mrr',
+            title: 'MRR',
+            align: 'right',
+            render: (r) => fmtNum(pickMetric(r.metrics, ['mrr', 'MRR'], null), 3),
+          },
+          {
+            key: 'ops',
+            title: '操作',
+            align: 'right',
+            render: (r) => {
+              const btn = el('button', { class: 'btn btn-sm btn-ghost', type: 'button' }, '查看');
+              btn.addEventListener('click', () => showRun(r));
+              return btn;
+            },
+          },
+        ],
+        rows: runs,
+        empty: '暂无历史评测运行',
+      });
+      historyCard.appendChild(el('div', { class: 'card-body tight' }, table));
+    } catch (err) {
+      clear(historyCard);
+      historyCard.appendChild(el('div', { class: 'card-head' }, el('div', { class: 'card-title', text: '历史评测运行' })));
+      historyCard.appendChild(el('div', { class: 'card-body' }, emptyState('历史记录加载失败', err?.message)));
+    }
+  }
+
+  /** 查看某次历史运行的详情 */
+  async function showRun(run) {
+    try {
+      const full = await get(`/eval/runs/${run.id}`);
+      renderMetrics(full.metrics || {});
+      renderDetails(full.details || []);
+      toast(`已载入评测运行「${full.name || full.id}」`, 'ok');
+    } catch (err) {
+      toast(err?.message || '加载失败', 'error');
+    }
+  }
+
+  /* ---------------- 触发评测 ---------------- */
+
+  runBtn.addEventListener('click', async () => {
+    runBtn.disabled = true;
+    runBtn.textContent = '评测运行中…';
+    clear(metricsBox);
+    metricsBox.appendChild(el('div', { class: 'card', style: { gridColumn: '1 / -1' } }, el('div', { class: 'card-body' }, skeleton(2))));
+    detailCard.appendChild(el('div', { class: 'card-body' }, skeleton(4)));
+    try {
+      const result = await post('/eval/run', { limit: 20 });
+      renderMetrics(result?.metrics || {});
+      renderDetails(result?.details || []);
+      toast('评测完成', 'ok');
+      await loadRuns();
+    } catch (err) {
+      clear(metricsBox);
+      metricsBox.appendChild(el('div', { class: 'card', style: { gridColumn: '1 / -1' } }, el('div', { class: 'card-body' }, emptyState('评测失败', err?.message))));
+      toast(err?.message || '评测失败', 'error');
+    } finally {
+      runBtn.disabled = false;
+      runBtn.textContent = '运行评测';
+    }
+  });
+
+  /* ---------------- 初始化 ---------------- */
+  try { cases = (await get('/eval/cases')) || []; } catch (err) { cases = []; }
+
+  renderMetrics({});
+  renderDetails([]);
+  await loadRuns();
+
+  if (cases.length) {
+    const hint = el('div', { class: 'info-note', style: { marginBottom: '12px' }, text: `当前评测用例库共 ${cases.length} 条，点击「运行评测」开始。` });
+    metricsBox.parentElement.insertBefore(hint, metricsBox);
+  }
+}

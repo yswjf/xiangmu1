@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>制造业智能质检与质量报告系统</title>
+  <!-- 静态资源全部为本地相对路径，无任何 CDN 外链，离线可用 -->
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <!-- ================= 登录页 ================= -->
+  <div id="login-view" class="login-wrap">
+    <div class="login-brand">
+      <div class="logo-badge">QC</div>
+      <h1>制造业智能质检<br />与质量报告系统</h1>
+      <p>质量知识库 · 智能问答 · SPC 分析 · 自动报告</p>
+      <ul class="login-points">
+        <li>规范 / 工艺 / 检验标准统一检索与溯源</li>
+        <li>检验批次自动判定与过程能力（CPK）评估</li>
+        <li>8D / SPC / 检验汇总 / CAPA 报告一键生成</li>
+      </ul>
+    </div>
+
+    <form id="login-form" class="login-card" novalidate>
+      <h2>账号登录</h2>
+      <label class="field">
+        <span class="field-label">用户名</span>
+        <input id="login-username" name="username" type="text" autocomplete="username"
+               placeholder="请输入用户名" value="admin" />
+      </label>
+      <label class="field">
+        <span class="field-label">密码</span>
+        <input id="login-password" name="password" type="password" autocomplete="current-password"
+               placeholder="请输入密码" value="admin12345" />
+      </label>
+      <div id="login-error" class="login-error hidden"></div>
+      <p class="login-hint">演示账号：admin / admin12345</p>
+      <button type="submit" id="login-submit" class="btn btn-primary btn-block">登 录</button>
+    </form>
+  </div>
+
+  <!-- ================= 主应用（侧边栏 + 顶栏 + 内容区） ================= -->
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="logo-badge small">QC</div>
+        <div class="sidebar-brand-text">
+          <strong>智能质检平台</strong>
+          <span>MFG Quality Control</span>
+        </div>
+      </div>
+      <nav id="sidebar-nav" class="sidebar-nav" aria-label="主导航"></nav>
+      <div class="sidebar-foot">
+        <div class="dot"></div>
+        <span>后端服务 <b id="health-status">检测中…</b></span>
+      </div>
+    </aside>
+
+    <div class="app-body">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h2 id="topbar-title">仪表盘</h2>
+          <span id="topbar-desc" class="topbar-desc"></span>
+        </div>
+        <div class="topbar-right">
+          <div class="user-chip">
+            <span id="user-avatar" class="avatar">A</span>
+            <span class="user-meta">
+              <b id="user-name">-</b>
+              <em id="user-role" class="role-tag">-</em>
+            </span>
+          </div>
+          <button id="logout-btn" class="btn btn-ghost btn-sm" type="button">退出登录</button>
+        </div>
+      </header>
+      <main id="view-container" class="view-container" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

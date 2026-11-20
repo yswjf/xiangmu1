@@ -1,0 +1,220 @@
+"""RAG 评测：检索命中、召回、MRR、关键词覆盖与忠实度指标计算。"""
+from __future__ import annotations
+
+import time
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.db.models import Document, EvalCase, EvalRun
+
+logger = get_logger(__name__)
+
+#: 答案中出现该片段即视为“知识库未检索到相关规定”，忠实度按未命中处理
+NO_ANSWER_MARK = "未检索到"
+
+
+def resolve_expected_targets(db: Session, case: EvalCase) -> tuple[set[str], set[str]]:
+    """解析用例期望命中的文档 ID 与文档编号集合。
+
+    :param db: 数据库会话
+    :param case: 评测用例
+    :return: (文档主键集合, 文档编号集合)
+    """
+    doc_ids: set[str] = set()
+    doc_nos: set[str] = set()
+    for raw in case.expected_doc_ids or []:
+        target = str(raw).strip()
+        if not target:
+            continue
+        document = db.get(Document, target)
+        if document is not None:
+            doc_ids.add(document.id)
+            if document.doc_no:
+                doc_nos.add(document.doc_no)
+        else:
+            # 用例中可能直接填写了文档编号
+            doc_nos.add(target)
+    return doc_ids, doc_nos
+
+
+def _is_relevant(chunk: object, doc_ids: set[str], doc_nos: set[str]) -> bool:
+    """判断召回片段是否命中期望文档。
+
+    :param chunk: :class:`app.services.rag.retriever.RetrievedChunk` 实例
+    :param doc_ids: 期望的文档主键集合
+    :param doc_nos: 期望的文档编号集合
+    :return: 命中返回 True
+    """
+    chunk_id = getattr(chunk, "doc_id", "")
+    chunk_no = getattr(chunk, "doc_no", "")
+    if chunk_id and chunk_id in doc_ids:
+        return True
+    return bool(chunk_no) and chunk_no in doc_nos
+
+
+def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict:
+    """评测单条用例，返回该用例的各项指标明细。
+
+    :param db: 数据库会话
+    :param case: 评测用例
+    :param with_answer: 是否额外调用大模型生成答案并统计忠实度
+    :return: 明细字典
+    """
+    from app.services.rag.retriever import retrieve
+
+    doc_ids, doc_nos = resolve_expected_targets(db, case)
+    kb_ids = list(case.expected_kb_ids or []) or None
+
+    started = time.perf_counter()
+    chunks = retrieve(
+        db,
+        case.question,
+        kb_ids=kb_ids,
+        top_k=settings.retrieval_top_k,
+        use_rerank=False,
+    )
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    hit = 0.0
+    recall = 0.0
+    mrr = 0.0
+    matched_doc_ids: set[str] = set()
+    matched_doc_nos: set[str] = set()
+    for rank, chunk in enumerate(chunks, start=1):
+        if not _is_relevant(chunk, doc_ids, doc_nos):
+            continue
+        matched_doc_ids.add(getattr(chunk, "doc_id", "") or "")
+        matched_doc_nos.add(getattr(chunk, "doc_no", "") or "")
+        if hit == 0.0:
+            hit = 1.0
+            mrr = 1.0 / rank
+    expected_total = len(doc_ids | doc_nos)
+    if expected_total:
+        # 召回率口径：被召回的期望文档占比（按文档去重，取值 0~1）
+        covered = sum(1 for target in doc_ids if target in matched_doc_ids)
+        covered += sum(1 for target in doc_nos if target in matched_doc_nos)
+        recall = covered / expected_total
+
+    joined = "\n".join(getattr(c, "content", "") or "" for c in chunks)
+    keywords = [k for k in (case.expected_keywords or []) if k]
+    if keywords:
+        found = sum(1 for k in keywords if k in joined)
+        keyword_coverage = found / len(keywords)
+    else:
+        keyword_coverage = 0.0
+
+    detail: dict = {
+        "case_id": case.id,
+        "question": case.question,
+        "category": case.category,
+        "hit_at_k": hit,
+        "recall": round(recall, 4),
+        "mrr": round(mrr, 4),
+        "keyword_coverage": round(keyword_coverage, 4),
+        "latency_ms": latency_ms,
+        "retrieved": len(chunks),
+        "citation_count": 0,
+        "faithfulness": None,
+        "answer": "",
+        "error": "",
+    }
+
+    if with_answer:
+        try:
+            from app.services.rag.pipeline import answer_question
+
+            answer = answer_question(
+                db,
+                case.question,
+                kb_ids=kb_ids,
+                top_k=settings.context_top_k,
+                use_rerank=False,
+            )
+            detail["citation_count"] = len(answer.citations or [])
+            detail["answer"] = (answer.answer or "")[:500]
+            detail["faithfulness"] = 0.0 if NO_ANSWER_MARK in (answer.answer or "") else 1.0
+        except Exception as exc:  # noqa: BLE001 - 单条用例失败不影响整体评测
+            logger.exception("评测用例生成答案失败 case_id=%s: %s", case.id, exc)
+            detail["error"] = str(exc)[:300]
+    return detail
+
+
+def _average(values: list[float]) -> float:
+    """求平均值，空集合返回 0.0。"""
+    if not values:
+        return 0.0
+    return round(sum(values) / len(values), 4)
+
+
+def run_evaluation(db: Session, limit: int = 50, with_answer: bool = True) -> dict:
+    """批量评测所有启用的用例并汇总指标。
+
+    :param db: 数据库会话
+    :param limit: 最多评测的用例数量
+    :param with_answer: 是否调用大模型生成答案以统计忠实度
+    :return: ``{'metrics': {...}, 'details': [...]}``
+    """
+    cases = db.scalars(
+        select(EvalCase).where(EvalCase.enabled.is_(True)).order_by(EvalCase.created_at).limit(limit)
+    ).all()
+
+    details: list[dict] = []
+    for case in cases:
+        try:
+            details.append(evaluate_case(db, case, with_answer=with_answer))
+        except Exception as exc:  # noqa: BLE001 - 单条用例异常不中断整轮评测
+            logger.exception("评测用例执行失败 case_id=%s: %s", case.id, exc)
+            details.append(
+                {
+                    "case_id": case.id,
+                    "question": case.question,
+                    "category": case.category,
+                    "hit_at_k": 0.0,
+                    "recall": 0.0,
+                    "mrr": 0.0,
+                    "keyword_coverage": 0.0,
+                    "latency_ms": 0,
+                    "retrieved": 0,
+                    "citation_count": 0,
+                    "faithfulness": None,
+                    "answer": "",
+                    "error": str(exc)[:300],
+                }
+            )
+
+    faithfulness = [d["faithfulness"] for d in details if d.get("faithfulness") is not None]
+    metrics = {
+        "total": len(details),
+        "hit_at_k": _average([d["hit_at_k"] for d in details]),
+        "recall": _average([d["recall"] for d in details]),
+        "mrr": _average([d["mrr"] for d in details]),
+        "keyword_coverage": _average([d["keyword_coverage"] for d in details]),
+        "faithfulness": _average(faithfulness),
+        "avg_latency_ms": _average([d["latency_ms"] for d in details]),
+        "avg_citation_count": _average([d["citation_count"] for d in details]),
+        "top_k": settings.retrieval_top_k,
+    }
+    logger.info("评测完成 cases=%s metrics=%s", len(details), metrics)
+    return {"metrics": metrics, "details": details}
+
+
+def save_eval_run(db: Session, name: str, result: dict) -> EvalRun:
+    """把评测结果写入 EvalRun 表。
+
+    :param db: 数据库会话
+    :param name: 运行名称
+    :param result: :func:`run_evaluation` 的返回值
+    :return: 持久化后的 EvalRun 记录
+    """
+    run = EvalRun(
+        name=name or "评测运行",
+        metrics=result.get("metrics", {}) or {},
+        details=result.get("details", []) or [],
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    return run

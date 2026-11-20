@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+data/
+.git/
+.mypy_cache/
+*.md
+!app/**/__init__.py

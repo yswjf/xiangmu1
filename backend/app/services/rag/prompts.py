@@ -139,3 +139,34 @@ def report_messages(report_type: str, payload: dict, contexts: list[dict]) -> li
         + f'\n\n知识库片段：\n{format_contexts(contexts)}'
     )
     return [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]
+
+
+def ncr_assessment_messages(ncr: dict, contexts: list[dict]) -> list[dict]:
+    '''不合格品处置评估提示词，要求输出 JSON。'''
+    import json
+
+    system = (
+        f'{SQE_ROLE}\n'
+        f'{GROUND_RULE}\n'
+        '请以 JSON 对象作答，字段如下：'
+        '{"severity":"CR|MA|MI",'
+        '"severity_reason":"严重度判定理由",'
+        '"impact_scope":"影响范围评估（涉及批次、产线、特性、数量）",'
+        '"containment":["临时遏制措施"],'
+        '"disposition":"rework|repair|concession|scrap",'
+        '"disposition_reason":"处置方案理由",'
+        '"need_8d":true,'
+        '"actions":["建议后续动作"],'
+        '"citations":["S1"]}。'
+        '要求：严重度只能取 CR（致命）、MA（严重）、MI（轻微）；'
+        '处置方式只能取 rework（返工）、repair（返修）、concession（让步接收）、scrap（报废）；'
+        '严重度与处置方式必须依据知识库中的分级规则与处置条款，'
+        '若知识库未规定，必须写出知识库中未检索到相关条款并给出建议核查动作；'
+        '引用编号只能来自给定片段。'
+    )
+    user = (
+        '不合格品信息：\n'
+        + json.dumps(ncr or {}, ensure_ascii=False, default=str)
+        + f'\n\n知识库片段：\n{format_contexts(contexts)}'
+    )
+    return [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]

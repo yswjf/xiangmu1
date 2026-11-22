@@ -256,5 +256,64 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class NCR(Base):
+    """不合格品单（MRB）：开立 -> 隔离 -> 评审 -> 决策 -> 验证 -> 关闭。"""
+
+    __tablename__ = "ncrs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(255), default="")
+    product: Mapped[str] = mapped_column(String(128), default="")
+    product_no: Mapped[str] = mapped_column(String(64), default="")
+    line: Mapped[str] = mapped_column(String(64), default="", index=True)
+    batch_no: Mapped[str] = mapped_column(String(64), default="", index=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=0)
+    ng_quantity: Mapped[int] = mapped_column(Integer, default=0)
+    isolation_quantity: Mapped[int] = mapped_column(Integer, default=0)
+    severity: Mapped[str] = mapped_column(String(8), default="MI", index=True)
+    defect_type: Mapped[str] = mapped_column(String(64), default="")
+    characteristic: Mapped[str] = mapped_column(String(128), default="", index=True)
+    phenomenon: Mapped[str] = mapped_column(Text, default="")
+    inspection_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)
+    disposition: Mapped[str] = mapped_column(String(24), default="")
+    disposition_note: Mapped[str] = mapped_column(Text, default="")
+    root_cause: Mapped[str] = mapped_column(Text, default="")
+    reviewer: Mapped[str] = mapped_column(String(64), default="")
+    reviewer_role: Mapped[str] = mapped_column(String(32), default="")
+    report_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    ai_assessment: Mapped[dict] = mapped_column(JSONB, default=dict)
+    impact: Mapped[dict] = mapped_column(JSONB, default=dict)
+    citations: Mapped[list] = mapped_column(JSONB, default=list)
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    events: Mapped[list["NCREvent"]] = relationship(
+        back_populates="ncr", cascade="all, delete-orphan", order_by="NCREvent.created_at"
+    )
+
+
+class NCREvent(Base):
+    """不合格品单的状态流转事件，保证处置过程可追溯。"""
+
+    __tablename__ = "ncr_events"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    ncr_id: Mapped[str] = mapped_column(ForeignKey("ncrs.id", ondelete="CASCADE"), index=True)
+    from_status: Mapped[str] = mapped_column(String(16), default="")
+    to_status: Mapped[str] = mapped_column(String(16), default="")
+    action: Mapped[str] = mapped_column(String(32), default="")
+    actor: Mapped[str] = mapped_column(String(64), default="")
+    actor_role: Mapped[str] = mapped_column(String(32), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    extra: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    ncr: Mapped[NCR] = relationship(back_populates="events")
+
+
 Index("ix_documents_kb_status", Document.kb_id, Document.status)
 Index("ix_inspection_items_batch", InspectionItem.inspection_id, InspectionItem.characteristic)

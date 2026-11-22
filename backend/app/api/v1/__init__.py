@@ -16,6 +16,7 @@ ROUTER_MODULES: tuple[tuple[str, str], ...] = (
     ("app.api.v1.documents", "router"),
     ("app.api.v1.chat", "router"),
     ("app.api.v1.inspections", "router"),
+    ("app.api.v1.ncr", "router"),
     ("app.api.v1.quality", "router"),
     ("app.api.v1.reports", "router"),
     ("app.api.v1.eval", "router"),

@@ -438,6 +438,11 @@ def _fallback_capa(defect_type: str) -> list[dict]:
     ]
 
 
+#: 公开别名：供其它模块复用上下文与引用构造逻辑，避免跨模块导入下划线私有符号
+build_contexts = _build_contexts
+citations_from_contexts = _citations_from_contexts
+
+
 def analyze_defect(db: "Session | None", payload: dict) -> dict:
     """缺陷根因分析：检索判定/处置条款 -> LLM 生成 5Why + 鱼骨图 + 根因 + CAPA。
 

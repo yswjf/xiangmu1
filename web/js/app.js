@@ -9,6 +9,7 @@ import * as dashboard from './views/dashboard.js';
 import * as knowledge from './views/knowledge.js';
 import * as assistant from './views/assistant.js';
 import * as inspection from './views/inspection.js';
+import * as ncr from './views/ncr.js';
 import * as report from './views/report.js';
 import * as evalBoard from './views/eval.js';
 
@@ -23,6 +24,7 @@ const ICONS = {
   assistant: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M21 12a8 8 0 1 1-3.2-6.4"/><path d="M8.5 11.5h7"/><path d="M8.5 15h4"/></svg>',
   inspection: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 20h18"/><rect x="5" y="10" width="3" height="7"/><rect x="10.5" y="6" width="3" height="11"/><rect x="16" y="13" width="3" height="4"/></svg>',
   report: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/></svg>',
+  ncr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l8 3v6c0 4.4-3.2 8-8 9-4.8-1-8-4.6-8-9V6z"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>',
   eval: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 16v-5M12 16V7M16 16v-3"/></svg>',
 };
 
@@ -31,6 +33,7 @@ const ROUTES = [
   { path: '/knowledge', title: '知识库管理', desc: '规范 / 工艺 / 检验标准', icon: ICONS.knowledge, view: knowledge },
   { path: '/assistant', title: '智能质检助手', desc: '基于知识库的问答与溯源', icon: ICONS.assistant, view: assistant },
   { path: '/inspection', title: '检验数据', desc: '批次录入、自动判定与 SPC', icon: ICONS.inspection, view: inspection },
+  { path: '/ncr', title: '不合格品处置', desc: 'MRB 开单 · 隔离 · 评审 · 决策 · 验证', icon: ICONS.ncr, view: ncr },
   { path: '/report', title: '报告中心', desc: '8D / SPC / 检验汇总 / CAPA', icon: ICONS.report, view: report },
   { path: '/eval', title: '评测看板', desc: 'RAG 检索质量评测', icon: ICONS.eval, view: evalBoard },
 ];

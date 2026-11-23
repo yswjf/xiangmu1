@@ -264,6 +264,117 @@ def seed_inspections(db) -> int:
     return count
 
 
+def seed_ncrs(db) -> int:
+    '''导入演示用不合格品单（覆盖草稿、评审中、已关闭三种状态）。
+
+    :param db: 数据库会话
+    :return: 导入的单据数
+    '''
+    from app.db.models import NCR
+    from app.services.quality.ncr import create_ncr, transition_ncr
+
+    if db.scalar(select(NCR).limit(1)) is not None:
+        logger.info('已存在不合格品单，跳过')
+        return 0
+
+    # 关联真实的检验批次与不合格项，让影响范围分析有真实数据支撑
+    inspection = None
+    ng_item = None
+    for candidate in db.scalars(select(Inspection).order_by(Inspection.created_at)).all():
+        for item in candidate.items:
+            if str(item.judgment or '').lower() == 'ng':
+                inspection = candidate
+                ng_item = item
+                break
+        if inspection is not None:
+            break
+
+    link = {}
+    if inspection is not None and ng_item is not None:
+        link = {
+            'inspection_id': inspection.id,
+            'line': inspection.line or '',
+            'batch_no': inspection.batch_no or '',
+            'product': inspection.product or '',
+            'product_no': inspection.product_no or '',
+            'characteristic': ng_item.characteristic or '',
+            'quantity': inspection.quantity or 0,
+            'ng_quantity': 1,
+        }
+
+    samples = [
+        {
+            'title': '传动轴外径超差 0.001mm',
+            'product': '传动轴',
+            'product_no': 'SH-2038-R2',
+            'line': 'CNC-01',
+            'batch_no': 'B20261120-A',
+            'quantity': 200,
+            'ng_quantity': 3,
+            'severity': 'MA',
+            'defect_type': 'DIM-01',
+            'characteristic': '外径 φ50 h7',
+            'phenomenon': '终检发现外径最大实测 50.026mm，超出 USL 50.025mm 共 0.001mm，判定 NG。',
+            **link,
+        },
+        {
+            'title': '端面毛刺未清除',
+            'product': '法兰盘',
+            'product_no': 'FL-100-A3',
+            'line': 'CNC-02',
+            'batch_no': 'B20261121-B',
+            'quantity': 120,
+            'ng_quantity': 5,
+            'severity': 'MI',
+            'defect_type': 'MAT-01',
+            'characteristic': '端面毛刺',
+            'phenomenon': '抽检 5 件端面毛刺高度 0.06mm，超过 0.05mm 判定上限。',
+            'inspection_id': '',
+        },
+        {
+            'title': '表面碰伤导致客户投诉',
+            'product': '齿轮',
+            'product_no': 'GR-5520',
+            'line': 'CNC-03',
+            'batch_no': 'B20261110-C',
+            'quantity': 300,
+            'ng_quantity': 2,
+            'severity': 'MA',
+            'defect_type': 'SUR-02',
+            'characteristic': '齿面',
+            'phenomenon': '客户来料投诉 2 件齿面存在碰伤划痕，深度 0.03mm。',
+            'inspection_id': '',
+        },
+    ]
+
+    created = 0
+    for payload in samples:
+        ncr = create_ncr(db, payload, actor='seed', actor_role='engineer')
+        created += 1
+        if ncr.title.startswith('端面毛刺'):
+            transition_ncr(db, ncr.id, 'submit', note='提交评审', actor='seed', actor_role='engineer')
+            transition_ncr(db, ncr.id, 'isolate', note='隔离 5 件并标识', actor='seed', actor_role='engineer')
+            transition_ncr(db, ncr.id, 'start_review', note='质量部评审', actor='seed', actor_role='quality_manager')
+        elif ncr.title.startswith('表面碰伤'):
+            transition_ncr(db, ncr.id, 'submit', note='客户投诉开单', actor='seed', actor_role='engineer')
+            transition_ncr(db, ncr.id, 'isolate', note='隔离同批次 2 件', actor='seed', actor_role='engineer')
+            transition_ncr(db, ncr.id, 'start_review', note='组织评审', actor='seed', actor_role='quality_manager')
+            transition_ncr(
+                db,
+                ncr.id,
+                'decide',
+                note='返修并 100% 复检',
+                actor='seed',
+                actor_role='quality_manager',
+                extra={'disposition': 'repair', 'root_cause': '转运过程磕碰，工装防护缺失'},
+            )
+            transition_ncr(db, ncr.id, 'start_verification', note='返修完成，进入验证', actor='seed', actor_role='engineer')
+            transition_ncr(db, ncr.id, 'close', note='复检合格，关闭', actor='seed', actor_role='quality_manager')
+
+    logger.info('已导入不合格品单 %s 张', created)
+    return created
+
+
 def run_eval(db) -> None:
     '''执行一次 RAG 评测并打印指标。
 
@@ -291,10 +402,11 @@ def main() -> int:
     parser.add_argument('--kb', action='store_true', help='仅导入知识库')
     parser.add_argument('--inspections', action='store_true', help='仅导入检验批次')
     parser.add_argument('--eval', action='store_true', help='仅导入评测用例')
+    parser.add_argument('--ncr', action='store_true', help='仅导入不合格品单')
     parser.add_argument('--eval-run', action='store_true', help='执行一次 RAG 评测')
     args = parser.parse_args()
 
-    if not any([args.all, args.kb, args.inspections, args.eval, args.eval_run]):
+    if not any([args.all, args.kb, args.inspections, args.eval, args.ncr, args.eval_run]):
         args.all = True
 
     init_db()
@@ -306,6 +418,8 @@ def main() -> int:
             seed_eval_cases(db)
         if args.all or args.inspections:
             seed_inspections(db)
+        if args.all or args.ncr:
+            seed_ncrs(db)
         if args.eval_run:
             run_eval(db)
     return 0

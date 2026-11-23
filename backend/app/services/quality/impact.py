@@ -242,7 +242,7 @@ def analyze_impact(
             'same_characteristic': char_summary,
         },
         'capability': capability,
-        'trend': _trend(related or same_batch, float(cfg['trend_threshold'])),
+        'trend': _trend(same_line or same_batch, float(cfg['trend_threshold'])),
         'related_inspections': related,
         'isolation': {
             'suggested_quantity': suggested,

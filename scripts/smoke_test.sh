@@ -76,7 +76,7 @@ else
 fi
 
 SMOKE_CODE="SMOKE-$(date +%H%M%S)-$RANDOM"
-printf '%s' "{\"code\":\"$SMOKE_CODE\",\"product\":\"传动轴\",\"product_no\":\"SH-2038\",\"line\":\"CNC-01\",\"batch_no\":\"B-SMOKE\",\"quantity\":10,\"operator\":\"QA\",\"items\":[{\"characteristic\":\"外径\",\"nominal\":50,\"tol_lower\":50,\"tol_upper\":50.025,\"measured\":50.026,\"unit\":\"mm\"},{\"characteristic\":\"总长\",\"nominal\":120,\"tol_lower\":119.9,\"tol_upper\":120.1,\"measured\":119.95,\"unit\":\"mm\"}]}" > "$TMP_DIR/inspection.json"
+printf '%s' "{\"code\":\"$SMOKE_CODE\",\"product\":\"传动轴\",\"product_no\":\"SH-2038\",\"line\":\"SMOKE-TEST-LINE\",\"batch_no\":\"B-SMOKE\",\"quantity\":10,\"operator\":\"QA\",\"items\":[{\"characteristic\":\"外径\",\"nominal\":50,\"tol_lower\":50,\"tol_upper\":50.025,\"measured\":50.026,\"unit\":\"mm\"},{\"characteristic\":\"总长\",\"nominal\":120,\"tol_lower\":119.9,\"tol_upper\":120.1,\"measured\":119.95,\"unit\":\"mm\"}]}" > "$TMP_DIR/inspection.json"
 INSPECTION=$(curl -s -m 60 -X POST "${AUTH[@]}" -H 'Content-Type: application/json' \
   --data-binary "@$TMP_DIR/inspection.json" "$API/inspections")
 INSPECTION_ID=$(echo "$INSPECTION" | json_get "['id']")
@@ -100,6 +100,11 @@ if echo "$REPORT" | grep -q '"markdown"'; then
   check "生成质量报告" 1
 else
   check "生成质量报告" 0 "$REPORT"
+fi
+
+# 清理：删除冒烟用例创建的检验批次，避免污染演示数据与过程能力统计
+if [ -n "$INSPECTION_ID" ]; then
+  curl -s -m 15 -X DELETE "${AUTH[@]}" "$API/inspections/$INSPECTION_ID" > /dev/null 2>&1 || true
 fi
 
 printf '\n汇总：通过 %s，失败 %s\n' "$PASS" "$FAIL"

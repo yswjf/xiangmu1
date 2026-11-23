@@ -265,6 +265,7 @@ def ncr_to_dict(ncr: NCR, events: list[NCREvent] | None = None) -> dict:
         'severity': ncr.severity,
         'severity_label': NCR_SEVERITY_LABELS.get(ncr.severity, ncr.severity),
         'defect_type': ncr.defect_type,
+        'characteristic': ncr.characteristic,
         'phenomenon': ncr.phenomenon,
         'inspection_id': ncr.inspection_id,
         'status': ncr.status,

@@ -15,6 +15,9 @@
 | 缺陷根因分析 | RAG 检索判定与处置条款，生成 5Why 链路、鱼骨图（人机料法环测）与 CAPA 措施清单 |
 | 质量报告生成 | 8D、SPC、检验汇总、CAPA 四类报告，结构化章节加 Markdown 加 Word 导出，数字由代码计算、模型只做解释 |
 | RAG 评测看板 | 内置评测集，一键输出 Hit@K、Recall@K、MRR、关键词覆盖率、平均耗时等指标与逐条明细 |
+| 不合格品闭环 | 不合格品单状态机（开立 → 隔离 → 评审 → 处置决策 → 验证 → 关闭），AI 处置评估给出严重度/遏制措施/处置方案与条款引用，影响范围分析算出建议隔离件数 |
+| 主动预警 | 五条统计规则引擎扫描 CPK 不足、合格率突降、控制图判异、不良集中、连续超差，按特性去重控噪，AI 解读可一键转不合格品单 |
+| 知识闭环 | 已关闭的不合格品单一键沉淀为案例知识条目并建向量索引（sha256 + 相似度双重去重），问答点赞点踩可转评测用例 |
 | 工程质量 | JWT 认证、角色权限、操作审计日志、Celery 异步索引、Redis 缓存、全链路结构化日志 |
 
 ## 交付材料
@@ -193,6 +196,21 @@ make clean    # 停止并清空数据卷
 | GET | `/reports/{id}/export?format=md\|docx` | 导出 Markdown 或 Word |
 | GET POST | `/eval/cases` | 评测用例管理 |
 | POST | `/eval/run` | 执行评测，返回指标与明细 |
+| GET POST | `/ncrs` | 不合格品单列表与开立 |
+| GET | `/ncrs/{id}` | 不合格品单详情（含流转事件与可执行动作） |
+| POST | `/ncrs/{id}/transitions` | 状态流转（非法流转返回 409） |
+| POST | `/ncrs/{id}/assessment` | AI 处置评估（严重度/遏制/处置方案 + 引用） |
+| GET | `/ncrs/{id}/impact` | 影响范围分析（同批次/同产线/同特性 + 隔离建议） |
+| POST | `/ncrs/{id}/report` | 生成关联 8D 报告 |
+| GET | `/alerts` | 质量预警列表 |
+| GET | `/alerts/summary` `/alerts/rules` | 预警统计与规则阈值 |
+| POST | `/alerts/scan` | 手动扫描检验数据生成预警 |
+| POST | `/alerts/{id}/interpret` | AI 解读预警 |
+| POST | `/alerts/{id}/acknowledge` `/close` | 确认或关闭预警 |
+| POST | `/alerts/{id}/to-ncr` | 由预警开立不合格品单 |
+| GET POST | `/loop/publications` `/loop/publish` | 知识沉淀记录与把质量事件沉淀为知识条目 |
+| GET POST | `/loop/feedback` | 问答反馈 |
+| POST | `/loop/feedback/{id}/to-eval-case` | 反馈转评测用例 |
 | GET | `/dashboard/overview` | 仪表盘汇总数据 |
 | GET | `/health` | 健康检查（数据库、队列、模型状态） |
 

@@ -170,3 +170,28 @@ def ncr_assessment_messages(ncr: dict, contexts: list[dict]) -> list[dict]:
         + f'\n\n知识库片段：\n{format_contexts(contexts)}'
     )
     return [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]
+
+
+def alert_interpret_messages(alert: dict, contexts: list[dict]) -> list[dict]:
+    '''预警解读提示词，要求输出 JSON。'''
+    import json
+
+    system = (
+        f'{SQE_ROLE}\n'
+        f'{GROUND_RULE}\n'
+        '请以 JSON 对象作答，字段如下：'
+        '{"interpretation":"对告警的结论式解读",'
+        '"causes":["可能的根因假设"],'
+        '"actions":[{"action":"处置动作","priority":"high|medium|low","owner":"建议责任角色","citation_ids":["S1"]}],'
+        '"need_ncr":true,'
+        '"citations":["S1"]}。'
+        '解读必须点明：该告警的统计口径（样本量、阈值、对比基准）、'
+        '对质量风险的判断以及优先处理方向；'
+        '若知识库未检索到对应条款，必须明确写出并建议人工确认。'
+    )
+    user = (
+        '告警信息：\n'
+        + json.dumps(alert or {}, ensure_ascii=False, default=str)
+        + f'\n\n知识库片段：\n{format_contexts(contexts)}'
+    )
+    return [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]

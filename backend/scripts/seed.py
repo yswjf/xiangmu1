@@ -111,6 +111,17 @@ def seed_knowledge_base(db) -> int:
 
     entries = json.loads(index_file.read_text(encoding='utf-8'))
     kb_cache: dict[str, KnowledgeBase] = {}
+    # 固定创建一个「质量案例库」，用于不合格品闭环沉淀的知识条目
+    case_kb = db.scalar(select(KnowledgeBase).where(KnowledgeBase.name == '质量案例库'))
+    if case_kb is None:
+        case_kb = KnowledgeBase(
+            name='质量案例库',
+            description='由已关闭的不合格品单沉淀而成的真实处置案例',
+            domain='质量管理',
+        )
+        db.add(case_kb)
+        db.commit()
+        db.refresh(case_kb)
     count = 0
     for entry in entries:
         kb_name = entry.get('kb') or '默认知识库'
@@ -375,6 +386,19 @@ def seed_ncrs(db) -> int:
     return created
 
 
+def seed_alerts(db) -> int:
+    """按统计规则扫描检验数据生成质量预警。
+
+    :param db: 数据库会话
+    :return: 新增告警数
+    """
+    from app.services.quality.alert_service import scan_alerts
+
+    result = scan_alerts(db, lookback_days=3650)
+    logger.info('已生成质量预警 %s 条', result.get('created', 0))
+    return int(result.get('created', 0))
+
+
 def run_eval(db) -> None:
     '''执行一次 RAG 评测并打印指标。
 
@@ -403,10 +427,11 @@ def main() -> int:
     parser.add_argument('--inspections', action='store_true', help='仅导入检验批次')
     parser.add_argument('--eval', action='store_true', help='仅导入评测用例')
     parser.add_argument('--ncr', action='store_true', help='仅导入不合格品单')
+    parser.add_argument('--alerts', action='store_true', help='仅扫描并生成质量预警')
     parser.add_argument('--eval-run', action='store_true', help='执行一次 RAG 评测')
     args = parser.parse_args()
 
-    if not any([args.all, args.kb, args.inspections, args.eval, args.ncr, args.eval_run]):
+    if not any([args.all, args.kb, args.inspections, args.eval, args.ncr, args.alerts, args.eval_run]):
         args.all = True
 
     init_db()
@@ -420,6 +445,8 @@ def main() -> int:
             seed_inspections(db)
         if args.all or args.ncr:
             seed_ncrs(db)
+        if args.all or args.alerts:
+            seed_alerts(db)
         if args.eval_run:
             run_eval(db)
     return 0

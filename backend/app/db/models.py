@@ -315,5 +315,76 @@ class NCREvent(Base):
     ncr: Mapped[NCR] = relationship(back_populates="events")
 
 
+
+class QualityAlert(Base):
+    """质量预警告警：由统计规则引擎自动产生。"""
+
+    __tablename__ = "quality_alerts"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    rule: Mapped[str] = mapped_column(String(32), index=True)
+    level: Mapped[str] = mapped_column(String(16), default="warning", index=True)
+    title: Mapped[str] = mapped_column(String(255), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    suggestion: Mapped[str] = mapped_column(Text, default="")
+    inspection_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    inspection_code: Mapped[str] = mapped_column(String(64), default="")
+    line: Mapped[str] = mapped_column(String(64), default="")
+    batch_no: Mapped[str] = mapped_column(String(64), default="")
+    characteristic: Mapped[str] = mapped_column(String(128), default="")
+    metrics: Mapped[dict] = mapped_column(JSONB, default=dict)
+    interpretation: Mapped[str] = mapped_column(Text, default="")
+    actions: Mapped[list] = mapped_column(JSONB, default=list)
+    citations: Mapped[list] = mapped_column(JSONB, default=list)
+    degraded: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)
+    ack_by: Mapped[str] = mapped_column(String(64), default="")
+    ack_note: Mapped[str] = mapped_column(Text, default="")
+    ack_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str] = mapped_column(String(64), default="")
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class QaFeedback(Base):
+    """质检问答的点赞点踩反馈，可转成评测用例。"""
+
+    __tablename__ = "qa_feedback"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    message_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    conversation_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    question: Mapped[str] = mapped_column(Text, default="")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    rating: Mapped[int] = mapped_column(Integer, default=0)  # 1 赞 / -1 踩
+    comment: Mapped[str] = mapped_column(Text, default="")
+    user: Mapped[str] = mapped_column(String(64), default="")
+    citations: Mapped[list] = mapped_column(JSONB, default=list)
+    converted_case_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class KnowledgePublication(Base):
+    """知识闭环沉淀记录：质量事件 -> 知识条目。"""
+
+    __tablename__ = "knowledge_publications"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    source_type: Mapped[str] = mapped_column(String(24), default="ncr", index=True)
+    source_id: Mapped[str] = mapped_column(String(32), index=True)
+    source_code: Mapped[str] = mapped_column(String(64), default="")
+    title: Mapped[str] = mapped_column(String(255), default="")
+    doc_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    kb_id: Mapped[str] = mapped_column(String(32), default="")
+    status: Mapped[str] = mapped_column(String(24), default="published", index=True)
+    similarity: Mapped[float] = mapped_column(Float, default=0.0)
+    duplicate_of: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 Index("ix_documents_kb_status", Document.kb_id, Document.status)
 Index("ix_inspection_items_batch", InspectionItem.inspection_id, InspectionItem.characteristic)

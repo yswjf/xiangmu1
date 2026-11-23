@@ -38,6 +38,7 @@ export async function render(container) {
   let kbList = [];
   const selectedKb = new Set();
   let conversationId = null;
+  let lastQuestion = '';
   let sending = false;
   let lastCitations = [];
 
@@ -163,6 +164,41 @@ export async function render(container) {
     });
   }
 
+  /**
+   * 在回答下方渲染点赞点踩按钮，用于收集质量反馈（可转评测用例）。
+   * @param {HTMLElement} bubble 回答容器
+   * @param {string} answer 回答文本
+   * @param {Array} citations 引用列表
+   */
+  function renderFeedbackBar(bubble, answer, citations) {
+    if (bubble.querySelector('.feedback-bar')) return;
+    const bar = el('div', { class: 'feedback-bar' });
+    const makeButton = (label, rating) => el('button', {
+      class: 'btn btn-sm btn-ghost',
+      type: 'button',
+      onclick: async () => {
+        try {
+          await post('/loop/feedback', {
+            message_id: '',
+            conversation_id: conversationId || '',
+            question: lastQuestion || '',
+            answer: answer || '',
+            rating,
+            comment: '',
+            citations: citations || [],
+          });
+          toast(rating > 0 ? '已记录感谢' : '已记录，负反馈会进入评测集候选', 'ok');
+          bar.replaceChildren(el('span', { class: 'muted', text: '感谢反馈' }));
+        } catch (err) {
+          toast(err?.message || '反馈提交失败', 'error');
+        }
+      },
+    }, label);
+    bar.appendChild(makeButton('有帮助', 1));
+    bar.appendChild(makeButton('没帮助', -1));
+    bubble.appendChild(bar);
+  }
+
   /* ---------------- 消息 ---------------- */
 
   /** 追加一条用户消息 */
@@ -197,6 +233,7 @@ export async function render(container) {
     sendBtn.disabled = true;
     sendBtn.textContent = '生成中…';
     composerInput.value = '';
+    lastQuestion = question;
     addUserMessage(question);
 
     // 助手消息容器
@@ -223,7 +260,8 @@ export async function render(container) {
         if (type === 'citations') {
           gotCitations = true;
           if (data.conversation_id) conversationId = data.conversation_id;
-          renderCitations(data.citations || []);
+          lastCitations = data.citations || [];
+          renderCitations(lastCitations);
           return;
         }
 
@@ -241,6 +279,7 @@ export async function render(container) {
           const mockTag = data.mock ? ' · 演示模式' : '';
           meta.textContent = `智能质检助手 · ${data.llm_model || '未知模型'}${mockTag} · 耗时 ${data.elapsed_ms ?? 0} ms`;
           if (statusEl) statusEl.textContent = `本次回答耗时 ${data.elapsed_ms ?? 0} ms`;
+          renderFeedbackBar(bubble, answer, lastCitations);
           return;
         }
 

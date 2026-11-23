@@ -177,6 +177,9 @@ export async function render(container) {
           el('button', { class: 'btn btn-sm', type: 'button', onclick: () => runAssessment() }, 'AI 处置评估'),
           el('button', { class: 'btn btn-sm', type: 'button', onclick: () => loadImpact() }, '影响范围'),
           el('button', { class: 'btn btn-sm', type: 'button', onclick: () => createReport() }, '生成 8D'),
+          current.status === 'closed'
+            ? el('button', { class: 'btn btn-sm', type: 'button', onclick: () => publishKnowledge() }, '沉淀为知识')
+            : null,
           current.status === 'draft'
             ? el('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: () => removeNcr() }, '删除')
             : null,
@@ -362,6 +365,29 @@ export async function render(container) {
       toast('影响范围已更新', 'ok');
     } catch (err) {
       toast(err?.message || '影响范围计算失败', 'error');
+    }
+  }
+
+  /** 把已关闭的不合格品单沉淀为知识条目 */
+  async function publishKnowledge() {
+    try {
+      const kbs = (await get('/knowledge-bases')) || [];
+      if (!kbs.length) {
+        toast('请先创建知识库', 'warn');
+        return;
+      }
+      const target = kbs.find((item) => item.name.includes('案例')) || kbs[0];
+      const result = await post('/loop/publish', {
+        source_type: 'ncr',
+        source_id: current.id,
+        kb_id: target.id,
+        title: '',
+        allow_duplicate: true,
+      });
+      const count = result.chunk_count || 0;
+      toast(`已沉淀为知识条目「${target.name}」，生成 ${count} 个分块`, 'ok');
+    } catch (err) {
+      toast(err?.message || '沉淀失败', 'error');
     }
   }
 

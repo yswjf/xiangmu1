@@ -117,7 +117,9 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
         "hit_at_k": hit,
         "recall": round(recall, 4),
         "mrr": round(mrr, 4),
+        "has_expected": bool(expected_total),
         "keyword_coverage": round(keyword_coverage, 4),
+        "expected_keywords": len(keywords),
         "latency_ms": latency_ms,
         "retrieved": len(chunks),
         "citation_count": 0,
@@ -201,12 +203,19 @@ def run_evaluation(db: Session, limit: int = 50, with_answer: bool = True) -> di
             )
 
     faithfulness = [d["faithfulness"] for d in details if d.get("faithfulness") is not None]
+    # 召回类指标只对「标注了期望文档」的用例求平均：
+    # 由反馈转化而来的用例没有期望文档，计入平均会人为拉低指标
+    scoped = [d for d in details if d.get("has_expected")]
     metrics = {
         "total": len(details),
-        "hit_at_k": _average([d["hit_at_k"] for d in details]),
-        "recall": _average([d["recall"] for d in details]),
-        "mrr": _average([d["mrr"] for d in details]),
-        "keyword_coverage": _average([d["keyword_coverage"] for d in details]),
+        "scored": len(scoped),
+        "hit_at_k": _average([d["hit_at_k"] for d in scoped]),
+        "recall": _average([d["recall"] for d in scoped]),
+        "mrr": _average([d["mrr"] for d in scoped]),
+        # 关键词覆盖率只对标注了期望关键词的用例求平均
+        "keyword_coverage": _average(
+            [d["keyword_coverage"] for d in details if (d.get("expected_keywords") or [])]
+        ),
         "faithfulness": _average(faithfulness),
         "citation_coverage": _average([d.get("citation_coverage", 0.0) for d in details]),
         "abstain_rate": _average([1.0 if d.get("abstained") else 0.0 for d in details]),

@@ -144,12 +144,23 @@ def seed_knowledge_base(db) -> int:
             continue
         raw = path.read_text(encoding='utf-8')
         meta, body = parse_front_matter(raw)
+        doc_no = meta.get('doc_no') or entry.get('doc_no') or ''
+        # 幂等：同一知识库里同编号的文档已存在则跳过，避免重复导入挤占检索结果
+        if doc_no:
+            existed = db.scalar(
+                select(Document).where(
+                    Document.kb_id == kb.id, Document.doc_no == doc_no
+                )
+            )
+            if existed is not None:
+                logger.info('文档已存在，跳过：%s（%s）', doc_no, existed.title)
+                continue
         document = Document(
             kb_id=kb.id,
             title=meta.get('title') or entry.get('title') or path.stem,
             filename=path.name,
             source_type='markdown',
-            doc_no=meta.get('doc_no') or entry.get('doc_no') or '',
+            doc_no=doc_no,
             version=meta.get('version') or entry.get('version') or '',
             status='pending',
             raw_text=body,

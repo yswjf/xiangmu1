@@ -147,13 +147,19 @@ def retrieve(
         from app.services.rag.embedding import get_embedding_provider
 
         provider = get_embedding_provider()
-        vector = provider.embed([query or ''])[0]
-        dense_list = dense_search(db, vector, kb_ids, top_k)
+        # BGE 系列官方建议在查询侧加检索指令前缀，召回质量明显优于不加
+        prefix = settings.bge_query_prefix or ''
+        vector = provider.embed([f'{prefix}{query or ""}'])[0]
+        dense_list = dense_search(
+            db, vector, kb_ids, top_k, min_similarity=settings.dense_min_similarity
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning('稠密检索不可用，退化为纯关键词检索: %s', exc)
 
     try:
-        keyword_list = keyword_search(db, query or '', kb_ids, top_k)
+        keyword_list = keyword_search(
+            db, query or '', kb_ids, top_k, min_match=settings.keyword_min_match
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning('关键词检索失败: %s', exc)
 

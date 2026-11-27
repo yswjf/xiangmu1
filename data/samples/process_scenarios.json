@@ -1,0 +1,97 @@
+{
+  "seed": 20260101,
+  "batches": 15,
+  "scenarios": [
+    {
+      "id": "stable",
+      "name": "稳定受控",
+      "desc": "过程受控，CPK 充足，不应触发预警"
+    },
+    {
+      "id": "wear_drift",
+      "name": "刀具磨损漂移",
+      "desc": "均值随批次单调漂移，末段越过上限"
+    },
+    {
+      "id": "sudden_shift",
+      "name": "突发偏移",
+      "desc": "某一批均值阶跃跳变后回稳"
+    },
+    {
+      "id": "cyclic",
+      "name": "周期性波动",
+      "desc": "均值按正弦周期波动"
+    },
+    {
+      "id": "material_issue",
+      "name": "来料问题",
+      "desc": "连续多批同一特性整批超差"
+    }
+  ],
+  "characteristics": {
+    "外径 φ50 h7": {
+      "nominal": 50.0,
+      "lower": 50.0,
+      "upper": 50.025,
+      "unit": "mm",
+      "defect": "DIM-01",
+      "points": 9
+    },
+    "总长 120±0.10": {
+      "nominal": 120.0,
+      "lower": 119.9,
+      "upper": 120.1,
+      "unit": "mm",
+      "defect": "DIM-01",
+      "points": 9
+    },
+    "台阶长 35": {
+      "nominal": 35.0,
+      "lower": 34.95,
+      "upper": 35.05,
+      "unit": "mm",
+      "defect": "DIM-01",
+      "points": 5
+    },
+    "圆跳动": {
+      "nominal": 0.0,
+      "lower": 0.0,
+      "upper": 0.05,
+      "unit": "mm",
+      "defect": "DIM-02",
+      "points": 5
+    },
+    "外圆 Ra": {
+      "nominal": 1.6,
+      "lower": 0.0,
+      "upper": 1.6,
+      "unit": "μm",
+      "defect": "FIN-01",
+      "points": 5
+    },
+    "端面毛刺高度": {
+      "nominal": 0.0,
+      "lower": 0.0,
+      "upper": 0.05,
+      "unit": "mm",
+      "defect": "SUR-03",
+      "points": 5
+    },
+    "孔径 φ25 H7": {
+      "nominal": 25.0,
+      "lower": 25.0,
+      "upper": 25.021,
+      "unit": "mm",
+      "defect": "DIM-01",
+      "points": 9
+    },
+    "硬度 HRC": {
+      "nominal": 58.0,
+      "lower": 56.0,
+      "upper": 62.0,
+      "unit": "HRC",
+      "defect": "MAT-04",
+      "points": 5
+    }
+  }
+}

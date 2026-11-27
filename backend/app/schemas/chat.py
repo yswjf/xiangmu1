@@ -27,6 +27,8 @@ class ChatRequest(BaseModel):
     top_k: int | None = None
     use_rerank: bool | None = None
     temperature: float | None = None
+    # 显式传入的历史对话（可选）。不传时由服务端按 conversation_id 从库里读取。
+    history: list[dict] = Field(default_factory=list)
 
 
 class ChatAnswer(BaseModel):

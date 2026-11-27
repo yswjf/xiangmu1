@@ -75,11 +75,25 @@ class Settings(BaseSettings):
     chunk_overlap: int = 100
     retrieval_top_k: int = 20
     rerank_top_k: int = 6
-    rerank_candidate_k: int = 8  # 送入重排的候选片段数（CPU 上重排较慢，需要限量）
-    context_top_k: int = 6
+    rerank_candidate_k: int = 12  # 送入重排的候选片段数（CPU 上重排较慢，需要限量）
+    context_top_k: int = 10
     rerank_enabled: bool = True
     rerank_model: str = "BAAI/bge-reranker-base"
     rrf_k: int = 60
+    # 关键词召回的最低命中词数（过滤只命中一个高频虚词的噪声片段）
+    keyword_min_match: int = 2
+    # 稠密召回的最低相似度（低于该值视为不相关，丢弃）
+    dense_min_similarity: float = 0.3
+    # 稠密检索使用的查询前缀（BGE 系列官方推荐，提升检索召回质量）
+    bge_query_prefix: str = "为这个句子生成表示以用于检索相关文章："
+
+    # ---------- 智能体 ----------
+    agent_enabled: bool = True  # 关闭后退回原始单轮检索问答链路
+    agent_max_rounds: int = 2  # 检索充分性自检不通过时的最大补充检索轮数
+    agent_max_sub_questions: int = 3  # 单个问题最多拆成几个子问题
+    agent_fast_path: bool = True  # 单子问题且依据充分时跳过汇总调用
+    agent_sufficiency_fast_gate: bool = True  # 片段足够时跳过自检的模型调用
+    agent_sufficient_min_chunks: int = 3  # 每个子问题至少这么多片段即视为依据充分
 
     # ---------- 缓存 ----------
     cache_ttl: int = 600

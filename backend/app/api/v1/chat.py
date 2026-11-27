@@ -1,6 +1,8 @@
 """智能问答接口：同步问答、SSE 流式问答与会话管理。"""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import json
 from collections.abc import Iterator
 
@@ -50,6 +52,12 @@ def _resolve_conversation(db: Session, user: User, payload: ChatRequest) -> Conv
         conversation = db.get(Conversation, payload.conversation_id)
         if conversation is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="会话不存在")
+        # 会话作用域：请求未指定时沿用会话已保存的知识库范围，
+        # 请求指定时以请求为准（用户切换了检索范围）。
+        if payload.kb_ids:
+            if list(conversation.kb_ids or []) != list(payload.kb_ids):
+                conversation.kb_ids = list(payload.kb_ids)
+                db.commit()
         return conversation
     conversation = Conversation(
         title=(payload.question or "")[:30],
@@ -72,13 +80,10 @@ def _load_history(db: Session, conversation_id: str) -> list[dict]:
     messages = db.scalars(
         select(ChatMessage)
         .where(ChatMessage.conversation_id == conversation_id)
-        .order_by(ChatMessage.created_at.desc())
+        .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
         .limit(HISTORY_LIMIT)
     ).all()
-    history = [
-        {"role": m.role, "content": m.content or ""}
-        for m in reversed(messages)
-    ]
+    history = [{"role": m.role, "content": m.content or ""} for m in messages]
     return history
 
 
@@ -98,12 +103,23 @@ def _persist_messages(
     :param citations: 引用列表
     :return: 助手消息实体
     """
-    db.add(ChatMessage(conversation_id=conversation_id, role="user", content=question))
+    # 显式写入时间戳：数据库端 now() 是事务时间戳，同一事务里的两条消息
+    # 时间戳完全相同，会导致历史消息顺序不确定（用户问与助手答可能颠倒）。
+    now = datetime.now(timezone.utc)
+    db.add(
+        ChatMessage(
+            conversation_id=conversation_id,
+            role="user",
+            content=question,
+            created_at=now,
+        )
+    )
     assistant = ChatMessage(
         conversation_id=conversation_id,
         role="assistant",
         content=answer,
         citations=list(citations or []),
+        created_at=now + timedelta(microseconds=1),
     )
     db.add(assistant)
     db.commit()
@@ -128,13 +144,18 @@ def chat(
 
     conversation = _resolve_conversation(db, user, payload)
     history = _load_history(db, conversation.id)
+    if payload.history:
+        # 请求显式带了历史：以请求为准，并与库内历史合并去重
+        merged = list(history) + list(payload.history)
+        history = merged[-HISTORY_LIMIT:]
     answer = answer_question(
         db,
         payload.question,
-        kb_ids=list(payload.kb_ids or []) or None,
+        kb_ids=list(payload.kb_ids or conversation.kb_ids or []) or None,
         history=history,
         top_k=payload.top_k,
         use_rerank=payload.use_rerank,
+        temperature=payload.temperature,
     )
     citations = [dict(c) for c in (answer.citations or [])]
     message = _persist_messages(db, conversation.id, payload.question, answer.answer or "", citations)
@@ -183,6 +204,8 @@ def chat_stream(
                     kb_ids=list(payload.kb_ids or []) or None,
                     history=history,
                     top_k=payload.top_k,
+                    use_rerank=payload.use_rerank,
+                    temperature=payload.temperature,
                 ):
                     event_type = event.get("type", "")
                     if event_type == "citations":

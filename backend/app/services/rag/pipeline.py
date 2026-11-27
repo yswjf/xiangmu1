@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.services.rag.llm import get_llm_client
 from app.services.rag.prompts import qa_messages, qa_stream_messages
@@ -86,13 +87,14 @@ def _history_messages(history: list | None) -> list[dict]:
     return messages
 
 
-def answer_question(
+def _legacy_answer_question(
     db: Session,
     question: str,
     kb_ids: list[str] | None = None,
     history: list | None = None,
     top_k: int | None = None,
     use_rerank: bool | None = None,
+    temperature: float | None = None,
 ) -> RAGAnswer:
     '''执行一次带引用的问答。
 
@@ -129,7 +131,7 @@ def answer_question(
     )
 
 
-def stream_answer(
+def _legacy_stream_answer(
     db: Session,
     question: str,
     kb_ids: list[str] | None = None,
@@ -183,3 +185,68 @@ def stream_answer(
         'llm_model': 'mock' if client.mock else client.model,
         'citations': citations,
     }
+
+
+def answer_question(
+    db: Session,
+    question: str,
+    kb_ids: list[str] | None = None,
+    history: list | None = None,
+    top_k: int | None = None,
+    use_rerank: bool | None = None,
+    temperature: float | None = None,
+) -> RAGAnswer:
+    """执行一次带引用的问答。
+
+    开启 ``AGENT_ENABLED`` 时走 LangGraph 智能体（改写 + 拆分 + 自检 + 逐子问题作答），
+    否则退回原始的单轮检索问答链路。
+
+    :param db: 数据库会话
+    :param question: 用户问题
+    :param kb_ids: 限定知识库范围
+    :param history: 历史对话
+    :param top_k: 召回数量
+    :param use_rerank: 是否启用重排
+    :return: 问答结果
+    """
+    if settings.agent_enabled:
+        from app.services.rag.agent.service import answer as agent_answer
+
+        result = agent_answer(db, question, kb_ids, history, top_k, use_rerank, temperature)
+        return RAGAnswer(
+            answer=result.answer,
+            citations=result.citations,
+            llm_model=result.llm_model,
+            prompt_tokens=result.prompt_tokens,
+            completion_tokens=result.completion_tokens,
+            mock=result.mock,
+            elapsed_ms=result.elapsed_ms,
+        )
+    return _legacy_answer_question(db, question, kb_ids, history, top_k, use_rerank)
+
+
+def stream_answer(
+    db: Session,
+    question: str,
+    kb_ids: list[str] | None = None,
+    history: list | None = None,
+    top_k: int | None = None,
+    use_rerank: bool | None = None,
+    temperature: float | None = None,
+) -> Iterator[dict]:
+    """流式执行带引用的问答。
+
+    :param db: 数据库会话
+    :param question: 用户问题
+    :param kb_ids: 限定知识库范围
+    :param history: 历史对话
+    :param top_k: 召回数量
+    :param use_rerank: 是否启用重排（智能体链路下透传给检索层）
+    :return: 事件字典迭代器
+    """
+    if settings.agent_enabled:
+        from app.services.rag.agent.service import stream as agent_stream
+
+        yield from agent_stream(db, question, kb_ids, history, top_k, use_rerank, temperature)
+        return
+    yield from _legacy_stream_answer(db, question, kb_ids, history, top_k)

@@ -126,6 +126,9 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
         "faithfulness": None,
         "citation_coverage": None,
         "abstained": False,
+        "answer_type": getattr(case, "answer_type", "factoid") or "factoid",
+        "key_fact_recall": 0.0,
+        "subquestion_coverage": 0.0,
         "answer": "",
         "error": "",
     }
@@ -138,6 +141,8 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
                 db,
                 case.question,
                 kb_ids=kb_ids,
+                # 多轮用例把既往对话传进去，检验改写消歧能力
+                history=list(case.turns or []),
                 top_k=settings.context_top_k,
                 use_rerank=False,
             )
@@ -153,11 +158,75 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
             detail["citation_coverage"] = round(len(used) / len(markers), 4) if markers else 0.0
             # 模型主动声明依据不足，属于期望行为，单独统计不计入忠实度
             detail["abstained"] = NO_ANSWER_MARK in answer_text
+            detail["answer_type"] = getattr(case, "answer_type", "factoid") or "factoid"
+            detail["key_fact_recall"] = _key_fact_recall(answer_text, case.must_include or [])
+            detail["subquestion_coverage"] = _subquestion_coverage(
+                answer_text, case.expected_subquestions or []
+            )
         except Exception as exc:  # noqa: BLE001 - 单条用例失败不影响整体评测
             logger.exception("评测用例生成答案失败 case_id=%s: %s", case.id, exc)
             detail["error"] = str(exc)[:300]
     return detail
 
+
+
+def _normalize(text: str) -> str:
+    """归一化文本，便于做子串匹配（去空格、全角转半角、转小写）。"""
+    value = (text or "").strip().lower()
+    value = value.replace(" ", "").replace("　", "")
+    value = value.replace("（", "(").replace("）", ")")
+    value = value.replace("，", ",").replace("。", ".")
+    value = value.replace("：", ":").replace("；", ";")
+    return value
+
+
+def _key_fact_recall(answer: str, must_include: list[str]) -> float:
+    """要点召回率：期望答案里必须出现的事实，有多少出现在回答中。
+
+    :param answer: 回答文本
+    :param must_include: 必须出现的事实列表
+    :return: 0~1 的召回率
+    """
+    facts = [str(item).strip() for item in (must_include or []) if str(item).strip()]
+    if not facts:
+        return 0.0
+    normalized = _normalize(answer)
+    hits = sum(1 for fact in facts if _normalize(fact) in normalized)
+    return round(hits / len(facts), 4)
+
+
+def _subquestion_coverage(answer: str, expected_subquestions: list[str]) -> float:
+    """子问题覆盖率：每个期望子问题是否都在回答里被回答到。
+
+    判定方式：子问题的关键词按顺序出现在回答中，且出现在该子问题的片段之后。
+
+    :param answer: 回答文本
+    :param expected_subquestions: 期望子问题列表
+    :return: 0~1 的覆盖率
+    """
+    groups: list[list[str]] = []
+    for item in expected_subquestions or []:
+        if isinstance(item, (list, tuple)):
+            keys = [str(x).strip() for x in item if str(x).strip()]
+        else:
+            text_value = str(item).strip()
+            # 字符串按分隔符切成关键词组，组内任一命中即视为该子问题被回答
+            keys = [part for part in re.split(r"[，,、;；?？]|用什么|怎么|如何|多少|什么", text_value) if part]
+        if keys:
+            groups.append(keys)
+    if not groups:
+        return 0.0
+    normalized = _normalize(answer)
+    position = 0
+    covered = 0
+    for keys in groups:
+        for key in keys:
+            index = normalized.find(_normalize(key), position)
+            if index >= 0:
+                covered += 1
+                position = index + len(key)
+                break
+    return round(covered / len(groups), 4)
 
 def _average(values: list[float]) -> float:
     """求平均值，空集合返回 0.0。"""
@@ -217,14 +286,43 @@ def run_evaluation(db: Session, limit: int = 50, with_answer: bool = True) -> di
             [d["keyword_coverage"] for d in details if (d.get("expected_keywords") or [])]
         ),
         "faithfulness": _average(faithfulness),
+        "key_fact_recall": _average([d.get("key_fact_recall", 0.0) for d in details]),
+        "subquestion_coverage": _average(
+            [d.get("subquestion_coverage", 0.0) for d in details if d.get("subquestion_coverage")]
+        ),
         "citation_coverage": _average([d.get("citation_coverage", 0.0) for d in details]),
         "abstain_rate": _average([1.0 if d.get("abstained") else 0.0 for d in details]),
         "avg_latency_ms": _average([d["latency_ms"] for d in details]),
         "avg_citation_count": _average([d["citation_count"] for d in details]),
         "top_k": settings.retrieval_top_k,
     }
+    # 按问法类型分组：口语型、多轮型是否明显弱于事实型，一眼可见
+    by_type: dict[str, dict] = {}
+    for detail in details:
+        bucket = by_type.setdefault(
+            detail.get("answer_type", "factoid"),
+            {
+                "count": 0,
+                "hit_at_k": [],
+                "recall": [],
+                "mrr": [],
+                "key_fact_recall": [],
+                "latency_ms": [],
+            },
+        )
+        bucket["count"] += 1
+        bucket["hit_at_k"].append(detail.get("hit_at_k", 0.0))
+        bucket["recall"].append(detail.get("recall", 0.0))
+        bucket["mrr"].append(detail.get("mrr", 0.0))
+        bucket["key_fact_recall"].append(detail.get("key_fact_recall", 0.0))
+        bucket["latency_ms"].append(detail.get("latency_ms", 0))
+    for bucket in by_type.values():
+        for key in ("hit_at_k", "recall", "mrr", "key_fact_recall"):
+            bucket[key] = _average(bucket[key])
+        bucket["avg_latency_ms"] = round(sum(bucket["latency_ms"]) / max(1, bucket["count"]), 1)
+
     logger.info("评测完成 cases=%s metrics=%s", len(details), metrics)
-    return {"metrics": metrics, "details": details}
+    return {"metrics": metrics, "by_type": by_type, "details": details}
 
 
 def save_eval_run(db: Session, name: str, result: dict) -> EvalRun:

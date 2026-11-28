@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
@@ -33,10 +33,30 @@ def get_db() -> Iterator[Session]:
 
 def init_db() -> None:
     """建表 + 启用 pgvector 扩展。"""
-    from sqlalchemy import text
-
     from app.db import models  # noqa: F401  确保模型被注册
 
     with engine.begin() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        _apply_idempotent_columns(conn)
+
+
+#: 需要给存量表补齐的列（项目没有迁移框架，用幂等 DDL 兜底）
+_IDEMPOTENT_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("eval_cases", "answer_type", "VARCHAR(32) DEFAULT 'factoid'"),
+    ("eval_cases", "must_include", "JSONB DEFAULT '[]'::jsonb"),
+    ("eval_cases", "expected_subquestions", "JSONB DEFAULT '[]'::jsonb"),
+    ("eval_cases", "turns", "JSONB DEFAULT '[]'::jsonb"),
+)
+
+
+def _apply_idempotent_columns(conn) -> None:
+    """给已存在的表补齐新增列（可重复执行）。
+
+    :param conn: 数据库连接
+    """
+    for table, column, ddl in _IDEMPOTENT_COLUMNS:
+        conn.execute(
+            text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}")
+        )

@@ -188,11 +188,30 @@ def seed_eval_cases(db) -> int:
         logger.warning('未找到评测用例文件 %s，跳过', path)
         return 0
     cases = json.loads(path.read_text(encoding='utf-8'))
+    incoming = {(case.get('question') or '').strip() for case in cases}
     exists = {case.question for case in db.scalars(select(EvalCase)).all()}
     count = 0
+    # 清理不再出现在评测集里的旧用例，保证集合与文件一致
+    for stale in db.scalars(select(EvalCase)).all():
+        if stale.question not in incoming:
+            db.delete(stale)
     for case in cases:
         question = (case.get('question') or '').strip()
-        if not question or question in exists:
+        if not question:
+            continue
+        if question in exists:
+            # 幂等更新：已有用例刷新字段（新增的期望子问题、关键词等）
+            stale = db.scalar(select(EvalCase).where(EvalCase.question == question))
+            if stale is not None:
+                stale.expected_answer = case.get('expected_answer') or ''
+                stale.expected_keywords = case.get('expected_keywords') or []
+                stale.expected_doc_ids = case.get('expected_doc_ids') or []
+                stale.expected_kb_ids = case.get('expected_kb_ids') or []
+                stale.category = case.get('category') or '通用'
+                stale.answer_type = case.get('answer_type') or 'factoid'
+                stale.must_include = case.get('must_include') or []
+                stale.expected_subquestions = case.get('expected_subquestions') or []
+                stale.turns = case.get('turns') or []
             continue
         db.add(
             EvalCase(
@@ -202,6 +221,10 @@ def seed_eval_cases(db) -> int:
                 expected_doc_ids=case.get('expected_doc_ids') or [],
                 expected_kb_ids=case.get('expected_kb_ids') or [],
                 category=case.get('category') or '通用',
+                answer_type=case.get('answer_type') or 'factoid',
+                must_include=case.get('must_include') or [],
+                expected_subquestions=case.get('expected_subquestions') or [],
+                turns=case.get('turns') or [],
             )
         )
         count += 1

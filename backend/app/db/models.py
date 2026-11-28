@@ -229,6 +229,14 @@ class EvalCase(Base):
     expected_doc_ids: Mapped[list] = mapped_column(JSONB, default=list)
     expected_kb_ids: Mapped[list] = mapped_column(JSONB, default=list)
     category: Mapped[str] = mapped_column(String(64), default="通用")
+    # 问法类型：factoid / colloquial / multi_part / boundary / followup
+    answer_type: Mapped[str] = mapped_column(String(32), default="factoid")
+    # 答案里必须出现的关键事实
+    must_include: Mapped[list] = mapped_column(JSONB, default=list)
+    # 多部件用例的期望子问题
+    expected_subquestions: Mapped[list] = mapped_column(JSONB, default=list)
+    # 多轮用例的既往对话
+    turns: Mapped[list] = mapped_column(JSONB, default=list)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

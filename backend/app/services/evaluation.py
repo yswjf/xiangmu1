@@ -127,8 +127,8 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
         "citation_coverage": None,
         "abstained": False,
         "answer_type": getattr(case, "answer_type", "factoid") or "factoid",
-        "key_fact_recall": 0.0,
-        "subquestion_coverage": 0.0,
+        "key_fact_recall": None,
+        "subquestion_coverage": None,
         "answer": "",
         "error": "",
     }
@@ -159,10 +159,12 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
             # 模型主动声明依据不足，属于期望行为，单独统计不计入忠实度
             detail["abstained"] = NO_ANSWER_MARK in answer_text
             detail["answer_type"] = getattr(case, "answer_type", "factoid") or "factoid"
-            detail["key_fact_recall"] = _key_fact_recall(answer_text, case.must_include or [])
-            detail["subquestion_coverage"] = _subquestion_coverage(
-                answer_text, case.expected_subquestions or []
-            )
+            if case.must_include:
+                detail["key_fact_recall"] = _key_fact_recall(answer_text, case.must_include)
+            if case.expected_subquestions:
+                detail["subquestion_coverage"] = _subquestion_coverage(
+                    answer_text, case.expected_subquestions
+                )
         except Exception as exc:  # noqa: BLE001 - 单条用例失败不影响整体评测
             logger.exception("评测用例生成答案失败 case_id=%s: %s", case.id, exc)
             detail["error"] = str(exc)[:300]
@@ -286,9 +288,11 @@ def run_evaluation(db: Session, limit: int = 50, with_answer: bool = True) -> di
             [d["keyword_coverage"] for d in details if (d.get("expected_keywords") or [])]
         ),
         "faithfulness": _average(faithfulness),
-        "key_fact_recall": _average([d.get("key_fact_recall", 0.0) for d in details]),
+        "key_fact_recall": _average(
+            [d["key_fact_recall"] for d in details if d.get("key_fact_recall") is not None]
+        ),
         "subquestion_coverage": _average(
-            [d.get("subquestion_coverage", 0.0) for d in details if d.get("subquestion_coverage")]
+            [d["subquestion_coverage"] for d in details if d.get("subquestion_coverage") is not None]
         ),
         "citation_coverage": _average([d.get("citation_coverage", 0.0) for d in details]),
         "abstain_rate": _average([1.0 if d.get("abstained") else 0.0 for d in details]),
@@ -314,7 +318,8 @@ def run_evaluation(db: Session, limit: int = 50, with_answer: bool = True) -> di
         bucket["hit_at_k"].append(detail.get("hit_at_k", 0.0))
         bucket["recall"].append(detail.get("recall", 0.0))
         bucket["mrr"].append(detail.get("mrr", 0.0))
-        bucket["key_fact_recall"].append(detail.get("key_fact_recall", 0.0))
+        if detail.get("key_fact_recall") is not None:
+            bucket["key_fact_recall"].append(detail["key_fact_recall"])
         bucket["latency_ms"].append(detail.get("latency_ms", 0))
     for bucket in by_type.values():
         for key in ("hit_at_k", "recall", "mrr", "key_fact_recall"):
@@ -336,6 +341,7 @@ def save_eval_run(db: Session, name: str, result: dict) -> EvalRun:
     run = EvalRun(
         name=name or "评测运行",
         metrics=result.get("metrics", {}) or {},
+        by_type=result.get("by_type", {}) or {},
         details=result.get("details", []) or [],
     )
     db.add(run)

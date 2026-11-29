@@ -247,6 +247,7 @@ class EvalRun(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(128), default="")
     metrics: Mapped[dict] = mapped_column(JSONB, default=dict)
+    by_type: Mapped[dict] = mapped_column(JSONB, default=dict)
     details: Mapped[list] = mapped_column(JSONB, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

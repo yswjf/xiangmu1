@@ -53,11 +53,13 @@ export async function render(container) {
 
   /* ---------------- 指标卡片区 ---------------- */
   const metricsBox = el('div', { class: 'kpi-grid', style: { marginBottom: '16px' } });
+  const byTypeBox = el('div');
   const detailCard = el('div', { class: 'card' });
   const historyCard = el('div', { class: 'card', style: { marginTop: '16px' } });
 
   container.appendChild(el('div', { class: 'stack' }, [
     metricsBox,
+    byTypeBox,
     detailCard,
     historyCard,
   ]));
@@ -68,8 +70,9 @@ export async function render(container) {
    * 渲染指标卡片
    * @param {object} metrics 指标字典
    */
-  function renderMetrics(metrics) {
+  function renderMetrics(metrics, byType) {
     clear(metricsBox);
+    clear(byTypeBox);
     const recall = pickMetric(metrics, ['recall_at_k', 'recall@k', 'recall', 'recall_at_5', 'recall_at_10']);
     const hitRate = pickMetric(metrics, ['hit_at_k', 'hit_rate', 'hitRate', 'hit', 'accuracy']);
     const mrr = pickMetric(metrics, ['mrr', 'MRR', 'mean_reciprocal_rank']);
@@ -77,6 +80,8 @@ export async function render(container) {
     const faithfulness = pickMetric(metrics, ['faithfulness', 'faithful_rate', 'citation_valid_rate']);
     const citationCoverage = pickMetric(metrics, ['citation_coverage', 'citationCoverage']);
     const latency = pickMetric(metrics, ['avg_latency_ms', 'avg_elapsed_ms', 'avg_latency', 'latency_ms', 'avg_duration_ms']);
+    const keyFactRecall = pickMetric(metrics, ['key_fact_recall', 'keyFactRecall', 'fact_recall']);
+    const subquestionCoverage = pickMetric(metrics, ['subquestion_coverage', 'subquestionCoverage']);
     const total = pickMetric(metrics, ['total', 'count', 'cases', 'total_cases']);
 
     const cards = [
@@ -86,6 +91,8 @@ export async function render(container) {
       { label: '关键词覆盖率', value: pctText(coverage), kind: 'warn', foot: '期望关键词被回答覆盖比例' },
       { label: '引用标注有效率', value: pctText(faithfulness), kind: 'ok', foot: '回答用 [Sn] 标注了检索片段' },
       { label: '引用编号有效率', value: pctText(citationCoverage), kind: '', foot: '回答中的引用编号指向真实召回' },
+      { label: '要点召回率', value: pctText(keyFactRecall), kind: 'info', foot: '答案侧：期望要点是否出现' },
+      { label: '子问题覆盖率', value: pctText(subquestionCoverage), kind: 'ok', foot: '答案侧：每个子问题都被作答' },
       { label: '平均耗时', value: latency === null ? '-' : `${fmtNum(latency, 0)} ms`, kind: '', foot: '单条用例端到端' },
     ];
     cards.forEach((c) => {
@@ -102,6 +109,59 @@ export async function render(container) {
         el('div', { class: 'kpi-foot', text: '本次参与评测的用例' }),
       ]));
     }
+    const byTypeTable = renderByType(byType);
+    if (byTypeTable) byTypeBox.appendChild(byTypeTable);
+  }
+
+  /**
+   * 渲染按问法分组的指标表
+   * @param {object} byType 分组指标
+   * @returns {HTMLElement|null} 表格节点
+   */
+  function renderByType(byType) {
+    if (!byType || typeof byType !== 'object' || !Object.keys(byType).length) return null;
+    const LABELS = {
+      factoid: '事实型',
+      colloquial: '口语型',
+      multi_part: '多部件型',
+      boundary: '边界型',
+      followup: '多轮追问型',
+    };
+    const KINDS = {
+      factoid: 'muted',
+      colloquial: 'info',
+      multi_part: 'primary',
+      boundary: 'warn',
+      followup: 'purple',
+    };
+    const rows = Object.entries(byType).map(([type, item]) => ({
+      type,
+      count: item.count || 0,
+      hit: item.hit_at_k,
+      recall: item.recall,
+      mrr: item.mrr,
+      fact: item.key_fact_recall,
+    }));
+    return el('div', { class: 'card', style: { marginTop: '16px' } }, [
+      el('div', { class: 'card-head' }, [
+        el('div', { class: 'card-title', text: '按问法分组' }),
+        el('div', { class: 'muted', style: { fontSize: '12px' }, text: '看口语型、多轮型是否明显弱于事实型' }),
+      ]),
+      el('div', { class: 'card-body' }, [
+        dataTable({
+          columns: [
+            { key: 'type', title: '问法', render: (row) => badge(LABELS[row.type] || row.type, KINDS[row.type] || 'muted') },
+            { key: 'count', title: '条数', align: 'right', render: (row) => String(row.count) },
+            { key: 'hit', title: 'Hit@K', align: 'right', render: (row) => pctText(row.hit) },
+            { key: 'recall', title: 'Recall', align: 'right', render: (row) => pctText(row.recall) },
+            { key: 'mrr', title: 'MRR', align: 'right', render: (row) => fmtNum(row.mrr, 3) },
+            { key: 'fact', title: '要点召回率', align: 'right', render: (row) => pctText(row.fact) },
+          ],
+          rows,
+          empty: '暂无分组数据',
+        }),
+      ]),
+    ]);
   }
 
   /* ---------------- 明细渲染 ---------------- */
@@ -250,7 +310,7 @@ export async function render(container) {
   async function showRun(run) {
     try {
       const full = await get(`/eval/runs/${run.id}`);
-      renderMetrics(full.metrics || {});
+      renderMetrics(full.metrics || {}, full.by_type || {});
       renderDetails(full.details || []);
       toast(`已载入评测运行「${full.name || full.id}」`, 'ok');
     } catch (err) {
@@ -268,7 +328,7 @@ export async function render(container) {
     detailCard.appendChild(el('div', { class: 'card-body' }, skeleton(4)));
     try {
       const result = await post('/eval/run', { limit: 20 });
-      renderMetrics(result?.metrics || {});
+      renderMetrics(result?.metrics || {}, result?.by_type || {});
       renderDetails(result?.details || []);
       toast('评测完成', 'ok');
       await loadRuns();

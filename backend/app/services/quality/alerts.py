@@ -29,8 +29,10 @@ DEFAULT_ALERT_CONFIG: dict[str, Any] = {
     'control_violation': {'subgroup': 5},
     'defect_concentration': {'top_ratio': 0.5, 'min_count': 3},
     'consecutive_out_of_spec': {'consecutive': 2, 'critical_consecutive': 3, 'history': 5},
-    'max_per_inspection': 5,  # 单个批次最多产生多少条告警，控制噪声
 }
+
+#: 单个批次最多产生多少条告警（控噪用，非规则阈值）
+MAX_ALERTS_PER_INSPECTION = 5
 
 #: 告警级别
 ALERT_LEVELS: tuple[str, ...] = ('critical', 'warning', 'info')
@@ -340,9 +342,9 @@ def evaluate_alerts(inspections: list[dict], config: dict | None = None) -> list
     result = list(unique.values())
 
     # 单批告警上限：按级别排序后裁剪，避免一次扫描刷出几十条噪声
-    limit = int(config.get('max_per_inspection') or 0) if config else 0
+    limit = int((config or {}).get('max_per_inspection') or 0)
     if not limit:
-        limit = int(DEFAULT_ALERT_CONFIG['max_per_inspection'])
+        limit = MAX_ALERTS_PER_INSPECTION
     per_inspection: dict[str, int] = {}
     trimmed: list[dict] = []
     for alert in sorted(result, key=lambda item: 0 if item['level'] == 'critical' else 1):

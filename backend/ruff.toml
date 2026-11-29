@@ -1,0 +1,14 @@
+line-length = 110
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "I"]
+ignore = [
+    "E501",   # 行长由 formatter 管
+    "E402",   # 允许在 import 之后做局部 import（避免循环依赖）
+    "F401",   # __init__ 里的再导出
+]
+
+[lint.per-file-ignores]
+"app/services/rag/agent/__init__.py" = ["F401"]
+"app/__init__.py" = ["F401"]

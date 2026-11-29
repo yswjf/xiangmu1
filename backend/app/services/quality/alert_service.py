@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.db.models import Inspection, QualityAlert
+from app.services.quality.alert_config import load_thresholds
 from app.services.quality.alerts import ALERT_LEVEL_LABELS, evaluate_alerts
 from app.services.quality.impact import inspection_snapshot
 
@@ -48,6 +49,8 @@ def scan_alerts(
     inspections = db.scalars(query).all()
     snapshots = [inspection_snapshot(item) for item in inspections]
 
+    if config is None:
+        config = load_thresholds(db)
     candidates = evaluate_alerts(snapshots, config)
     existing = {
         item.fingerprint for item in db.scalars(select(QualityAlert)).all()

@@ -9,7 +9,7 @@ LLM 不可用（未配置 API Key、返回空内容或解析失败）时自动�
 
 from __future__ import annotations
 
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.services.quality import get_logger
 from app.services.quality.report_export import report_to_markdown

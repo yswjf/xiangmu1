@@ -19,6 +19,9 @@
 | 不合格品闭环 | 不合格品单状态机（开立 → 隔离 → 评审 → 处置决策 → 验证 → 关闭），AI 处置评估给出严重度/遏制措施/处置方案与条款引用，影响范围分析算出建议隔离件数 |
 | 主动预警 | 五条统计规则引擎扫描 CPK 不足、合格率突降、控制图判异、不良集中、连续超差，按特性去重控噪，AI 解读可一键转不合格品单 |
 | 知识闭环 | 已关闭的不合格品单一键沉淀为案例知识条目并建向量索引（sha256 + 相似度双重去重），问答点赞点踩可转评测用例 |
+| 回归门禁 | 评测同时跑「原始链路 vs 智能体」两条链路做对照，8 条硬门禁（数值接地性 ≥0.95 等）自动给红绿结论 |
+| 真实数据导入 | 企业自有 CSV 表头自动映射、脏数据清洗、逐行导入报告；命令行与接口双入口 |
+| 阈值配置化 | 告警规则阈值可存库覆盖，运营在界面直接改，保存后对新扫描立即生效 |
 | 工程质量 | JWT 认证、角色权限、操作审计日志、Celery 异步索引、Redis 缓存、全链路结构化日志 |
 
 ## 交付材料
@@ -96,6 +99,30 @@ mfg-qc-rag/
 ├── scripts/smoke_test.sh    # 接口冒烟测试
 ├── docker-compose.yml
 └── Makefile
+```
+
+## 数据库迁移与 CI
+
+**迁移**：项目早期用 `Base.metadata.create_all` 建表，存量库的新增列靠 `init_db()` 里的幂等 `ALTER TABLE` 兜底；现在已引入 [Alembic](https://alembic.sqlalchemy.org)，把当前结构固化为基线版本 `0001_baseline`。
+
+```bash
+# 存量库：打上基线标记（不改数据）
+docker compose exec -T api alembic stamp head
+
+# 新库：按迁移建表
+docker compose exec -T api alembic upgrade head
+
+# 后续改表：生成并执行迁移
+docker compose exec -T api alembic revision --autogenerate -m "描述"
+```
+
+**CI**：`.github/workflows/ci.yml` 在每次 push / PR 上执行 ruff 代码检查、pytest 单元测试与覆盖率门槛（60%），并起一个 pgvector 服务作为依赖。
+
+```bash
+# 本地跑一遍同样的检查
+cd backend
+ruff check app tests scripts
+pytest -q --cov=app --cov-report=term-missing --cov-fail-under=60
 ```
 
 ## 快速开始

@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_admin_user, get_current_user
 from app.db.models import QualityAlert, User
 from app.db.session import get_db
 from app.schemas.alerts import (
@@ -84,7 +84,10 @@ def alerts_summary(
 
 
 @router.get('/rules', summary='预警规则说明与阈值')
-def alert_rules(_: User = Depends(get_current_user)) -> dict:
+def alert_rules(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict:
     '''返回规则清单与当前阈值，便于前端展示与后续配置化。'''
     from app.services.quality.alerts import ALERT_LEVEL_LABELS, ALERT_RULES, DEFAULT_ALERT_CONFIG
 
@@ -95,12 +98,59 @@ def alert_rules(_: User = Depends(get_current_user)) -> dict:
         'defect_concentration': '不良类型集中：批内单一不良类型占比过高',
         'consecutive_out_of_spec': '连续批次超差：同一特性连续多批不合格',
     }
+    from app.services.quality.alert_config import load_thresholds, threshold_overrides
+
+    effective = load_thresholds(db)
     return {
         'rules': [
-            {'rule': rule, 'description': descriptions.get(rule, rule), 'config': DEFAULT_ALERT_CONFIG.get(rule, {})}
+            {
+                'rule': rule,
+                'description': descriptions.get(rule, rule),
+                'config': effective.get(rule, DEFAULT_ALERT_CONFIG.get(rule, {})),
+                'default': DEFAULT_ALERT_CONFIG.get(rule, {}),
+            }
             for rule in ALERT_RULES
         ],
         'levels': ALERT_LEVEL_LABELS,
+        'overrides': threshold_overrides(db),
+    }
+
+
+@router.put('/rules/{rule}', summary='更新告警规则阈值')
+def update_rule(
+    rule: str,
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_admin_user),
+) -> dict:
+    """覆盖某条规则的阈值（质量主管权限），保存后对新扫描立即生效。
+
+    :param rule: 规则名
+    :param payload: ``{"config": {...}, "level": "warning"}``
+    :param db: 数据库会话
+    :param user: 当前用户
+    :return: 更新后的规则
+    :raises HTTPException: 规则名不存在时返回 400
+    """
+    from app.services.quality.alert_config import save_threshold
+
+    try:
+        row = save_threshold(
+            db,
+            rule,
+            payload.get('config') or {},
+            level=str(payload.get('level') or 'warning'),
+            operator=user.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {
+        'rule': row.rule,
+        'level': row.level,
+        'config': row.config or {},
+        'enabled': row.enabled,
+        'updated_by': row.updated_by,
+        'updated_at': row.updated_at,
     }
 
 

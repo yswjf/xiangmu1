@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Sequence, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Sequence
 
 from app.services.quality import get_logger
 

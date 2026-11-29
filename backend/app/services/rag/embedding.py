@@ -133,7 +133,7 @@ class LocalEmbeddingProvider:
                     )
                 except TypeError:
                     self._model = SentenceTransformer(self.model_name)
-            except Exception as exc:  # pragma: no cover - 模型下载失败路径
+            except Exception:  # pragma: no cover - 模型下载失败路径
                 try:
                     self._model = SentenceTransformer(self.model_name)
                 except Exception as inner:

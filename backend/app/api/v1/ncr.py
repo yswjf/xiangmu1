@@ -80,8 +80,7 @@ def transition(
     user: User = Depends(get_current_user),
 ) -> NCROut:
     '''按状态机执行流转，非法流转返回 409。'''
-    from app.services.quality.ncr import NCRStateError
-    from app.services.quality.ncr import transition_ncr
+    from app.services.quality.ncr import NCRStateError, transition_ncr
 
     if payload.action in PRIVILEGED_ACTIONS and user.role not in {'admin', 'quality_manager'}:
         raise HTTPException(

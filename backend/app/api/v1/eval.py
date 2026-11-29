@@ -25,6 +25,9 @@ class EvalRunRequest(BaseModel):
 
     limit: int = Field(default=50, ge=1, le=500, description="参与评测的用例数量上限")
     name: str = Field(default="", description="评测运行名称")
+    # 要跑的链路：legacy（原始单轮检索问答）/ agent（智能体）
+    chains: list[str] = ['legacy', 'agent']
+
 
 
 @router.get("/cases", response_model=list[EvalCaseOut], summary="评测用例列表")
@@ -116,7 +119,8 @@ def run_eval(
     :param _: 当前登录用户
     :return: 评测运行记录
     """
-    result = run_evaluation(db, limit=payload.limit)
+    chains = tuple(payload.chains) if payload.chains else ('agent',)
+    result = run_evaluation(db, limit=payload.limit, chains=chains)
     name = (payload.name or "").strip() or f"评测 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
     run = save_eval_run(db, name, result)
     return EvalRunOut.model_validate(run)

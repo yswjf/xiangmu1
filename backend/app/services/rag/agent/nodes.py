@@ -172,7 +172,6 @@ def build_contexts_node(state: AgentState) -> dict[str, Any]:
     sub_questions = [str(item.get('id')) for item in (state.get('sub_questions') or [])]
 
     pool: list[dict[str, Any]] = []
-    owner: dict[str, list[str]] = {}
     for sub_id in sub_questions:
         for item in sub_chunks.get(sub_id) or []:
             key = str(item.get('chunk_id'))

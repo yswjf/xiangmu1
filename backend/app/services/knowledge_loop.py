@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.db.models import Document, EvalCase, KnowledgePublication, NCR, NCREvent, QaFeedback
+from app.db.models import NCR, Document, EvalCase, KnowledgePublication, NCREvent, QaFeedback
 
 logger = get_logger(__name__)
 

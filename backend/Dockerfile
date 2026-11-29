@@ -42,6 +42,8 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=appuser:appuser app /app/app
 COPY --chown=appuser:appuser scripts /app/scripts
+COPY --chown=appuser:appuser migrations /app/migrations
+COPY --chown=appuser:appuser alembic.ini /app/alembic.ini
 COPY --chown=appuser:appuser tests /app/tests
 COPY --chown=appuser:appuser pytest.ini /app/pytest.ini
 

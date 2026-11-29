@@ -197,85 +197,57 @@ def create_inspection(
 @router.post("/import", summary="导入 CSV 检验数据")
 async def import_inspections(
     file: UploadFile = File(...),
+    update_existing: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
-    """导入 CSV 检验数据，同一 code 的多行合并为一个检验批次。
+    """导入 CSV 检验数据。
+
+    支持企业自有表头（按别名映射），自动清洗脏数据并返回可审计的导入报告。
 
     :param file: CSV 文件
+    :param update_existing: 批次已存在时是否追加检验项
     :param db: 数据库会话
     :param user: 当前登录用户
-    :return: 导入结果统计
+    :return: 导入结果统计与报告
     :raises HTTPException: 文件格式不合法时抛出 400
     """
+    import tempfile
+    from pathlib import Path
+
+    from app.services.ingest_inspections import import_inspection_csv
+
     raw = await file.read()
     try:
-        text = raw.decode("utf-8-sig")
+        raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="CSV 文件必须为 UTF-8 编码"
         ) from exc
 
-    reader = csv.DictReader(io.StringIO(text))
-    headers = [h.strip() for h in (reader.fieldnames or [])]
-    missing = [c for c in ("code", "characteristic", "measured") if c not in headers]
-    if missing:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"CSV 缺少必要列: {'、'.join(missing)}",
+    with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as handle:
+        handle.write(raw)
+        temp_path = Path(handle.name)
+    try:
+        report = import_inspection_csv(
+            db, temp_path, update_existing=update_existing, source="csv"
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    finally:
+        temp_path.unlink(missing_ok=True)
 
-    groups: dict[str, dict] = {}
-    for row in reader:
-        code = (row.get("code") or "").strip()
-        if not code:
-            logger.warning("CSV 第 %s 行缺少 code，已跳过", reader.line_num)
-            continue
-        group = groups.setdefault(code, {"meta": row, "rows": []})
-        group["rows"].append(row)
-
-    if not groups:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV 中没有可导入的数据")
-
-    item_count = 0
-    for code, group in groups.items():
-        meta = group["meta"]
-        inspection = db.scalar(select(Inspection).where(Inspection.code == code))
-        if inspection is None:
-            inspection = Inspection(
-                code=code,
-                product=(meta.get("product") or "").strip(),
-                product_no=(meta.get("product_no") or "").strip(),
-                line=(meta.get("line") or "").strip(),
-                batch_no=(meta.get("batch_no") or "").strip(),
-                quantity=int(_to_float(meta.get("quantity")) or 0),
-                operator=(meta.get("operator") or "").strip(),
-                note="",
-                source="csv",
-                created_by=user.username,
-            )
-            db.add(inspection)
-            db.flush()
-        base = len(inspection.items)
-        for offset, row in enumerate(group["rows"]):
-            inspection.items.append(
-                _build_item(
-                    base + offset,
-                    (row.get("characteristic") or "").strip(),
-                    _to_float(row.get("nominal")),
-                    _to_float(row.get("tol_lower")),
-                    _to_float(row.get("tol_upper")),
-                    _to_float(row.get("measured")),
-                    (row.get("unit") or "mm").strip(),
-                    (row.get("defect_type") or "").strip(),
-                    (row.get("defect_level") or "").strip(),
-                    (row.get("note") or "").strip(),
-                )
-            )
-            item_count += 1
-    db.commit()
-    logger.info("CSV 检验数据导入完成 batches=%s items=%s", len(groups), item_count)
-    return {"ok": True, "count": item_count, "batches": len(groups)}
+    data = report.to_dict()
+    logger.info(
+        "CSV 检验数据导入完成 batches=%s items=%s issues=%s",
+        data["imported_batches"], data["imported_items"], len(data["issues"]),
+    )
+    return {
+        "ok": True,
+        "count": data["imported_items"],
+        "batches": data["imported_batches"],
+        "report": data,
+    }
 
 
 @router.get("", response_model=list[InspectionOut], summary="检验批次列表")

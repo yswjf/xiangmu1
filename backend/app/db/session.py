@@ -49,6 +49,22 @@ _IDEMPOTENT_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("eval_cases", "expected_subquestions", "JSONB DEFAULT '[]'::jsonb"),
     ("eval_cases", "turns", "JSONB DEFAULT '[]'::jsonb"),
     ("eval_runs", "by_type", "JSONB DEFAULT '{}'::jsonb"),
+    ("eval_runs", "metrics_by_chain", "JSONB DEFAULT '{}'::jsonb"),
+    ("eval_runs", "gates", "JSONB DEFAULT '[]'::jsonb"),
+    ("alert_thresholds", "config", "JSONB DEFAULT '{}'::jsonb"),
+)
+
+
+#: 需要与模型保持一致的 NOT NULL 约束（模型里 Mapped[list] / Mapped[dict] 隐含非空）
+_NOT_NULL_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("eval_cases", "answer_type"),
+    ("eval_cases", "must_include"),
+    ("eval_cases", "expected_subquestions"),
+    ("eval_cases", "turns"),
+    ("eval_runs", "by_type"),
+    ("eval_runs", "metrics_by_chain"),
+    ("eval_runs", "gates"),
+    ("alert_thresholds", "config"),
 )
 
 
@@ -60,4 +76,9 @@ def _apply_idempotent_columns(conn) -> None:
     for table, column, ddl in _IDEMPOTENT_COLUMNS:
         conn.execute(
             text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}")
+        )
+    # 与 ORM 模型对齐非空约束（模型里 Mapped[list] / Mapped[dict] 隐含 NOT NULL）
+    for table, column in _NOT_NULL_COLUMNS:
+        conn.execute(
+            text(f"ALTER TABLE {table} ALTER COLUMN {column} SET NOT NULL")
         )

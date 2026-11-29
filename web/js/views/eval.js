@@ -70,7 +70,7 @@ export async function render(container) {
    * 渲染指标卡片
    * @param {object} metrics 指标字典
    */
-  function renderMetrics(metrics, byType) {
+  function renderMetrics(metrics, byType, gates, metricsByChain) {
     clear(metricsBox);
     clear(byTypeBox);
     const recall = pickMetric(metrics, ['recall_at_k', 'recall@k', 'recall', 'recall_at_5', 'recall_at_10']);
@@ -111,6 +111,10 @@ export async function render(container) {
     }
     const byTypeTable = renderByType(byType);
     if (byTypeTable) byTypeBox.appendChild(byTypeTable);
+    const gatesBox = renderGates(gates);
+    if (gatesBox) byTypeBox.appendChild(gatesBox);
+    const compareBox = renderChainCompare(metricsByChain);
+    if (compareBox) byTypeBox.appendChild(compareBox);
   }
 
   /**
@@ -159,6 +163,76 @@ export async function render(container) {
           ],
           rows,
           empty: '暂无分组数据',
+        }),
+      ]),
+    ]);
+  }
+
+  /**
+   * 渲染回归门禁结果
+   * @param {Array} gates 门禁列表
+   * @returns {HTMLElement|null} 节点
+   */
+  function renderGates(gates) {
+    if (!Array.isArray(gates) || !gates.length) return null;
+    const rows = gates.map((gate) => {
+      const passed = gate.passed;
+      const kind = passed === true ? 'ok' : (passed === null ? 'muted' : 'danger');
+      const label = passed === true ? 'PASS' : (passed === null ? 'SKIP' : 'FAIL');
+      return el('div', { class: 'spc-row' }, [
+        badge(label, kind),
+        el('span', { class: 'cap-label', text: gate.gate || '' }),
+        el('span', { class: 'cap-value', text: `${gate.metric || ''} = ${gate.value ?? '-'}（要求 ${gate.cmp || ''} ${gate.threshold ?? '-'}）` }),
+        el('span', { class: 'cap-value', text: gate.note || gate.desc || '' }),
+      ]);
+    });
+    const failed = gates.filter((g) => g.passed === false).length;
+    return el('div', { class: 'card', style: { marginTop: '16px' } }, [
+      el('div', { class: 'card-head' }, [
+        el('div', { class: 'card-title', text: '回归门禁' }),
+        el('div', { class: 'muted', style: { fontSize: '12px' }, text: failed ? `有 ${failed} 条未通过` : '全部通过' }),
+      ]),
+      el('div', { class: 'card-body' }, rows),
+    ]);
+  }
+
+  /**
+   * 渲染新旧链路对照表
+   * @param {object} metricsByChain 各链路指标
+   * @returns {HTMLElement|null} 节点
+   */
+  function renderChainCompare(metricsByChain) {
+    if (!metricsByChain || typeof metricsByChain !== 'object') return null;
+    const names = Object.keys(metricsByChain);
+    if (names.length < 2) return null;
+    const KEYS = [
+      ['hit_at_k', 'Hit@K'], ['recall', 'Recall'], ['mrr', 'MRR'],
+      ['key_fact_recall', '要点召回率'], ['subquestion_coverage', '子问题覆盖率'],
+      ['numeric_groundedness', '数值接地性'], ['citation_coverage', '引用有效率'],
+    ];
+    const rows = KEYS.map(([key, label]) => {
+      const row = { label };
+      names.forEach((name) => { row[name] = metricsByChain[name] ? metricsByChain[name][key] : null; });
+      return row;
+    });
+    return el('div', { class: 'card', style: { marginTop: '16px' } }, [
+      el('div', { class: 'card-head' }, [
+        el('div', { class: 'card-title', text: '新旧链路对照' }),
+        el('div', { class: 'muted', style: { fontSize: '12px' }, text: 'legacy 原始单轮检索问答 vs agent 智能体' }),
+      ]),
+      el('div', { class: 'card-body' }, [
+        dataTable({
+          columns: [
+            { key: 'label', title: '指标' },
+            ...names.map((name) => ({
+              key: name,
+              title: name === 'legacy' ? '原始链路' : '智能体',
+              align: 'right',
+              render: (row) => (row[name] === null || row[name] === undefined ? '-' : fmtNum(row[name], 3)),
+            })),
+          ],
+          rows,
+          empty: '暂无对照数据',
         }),
       ]),
     ]);
@@ -310,7 +384,7 @@ export async function render(container) {
   async function showRun(run) {
     try {
       const full = await get(`/eval/runs/${run.id}`);
-      renderMetrics(full.metrics || {}, full.by_type || {});
+      renderMetrics(full.metrics || {}, full.by_type || {}, full.gates || [], full.metrics_by_chain || {});
       renderDetails(full.details || []);
       toast(`已载入评测运行「${full.name || full.id}」`, 'ok');
     } catch (err) {
@@ -328,7 +402,7 @@ export async function render(container) {
     detailCard.appendChild(el('div', { class: 'card-body' }, skeleton(4)));
     try {
       const result = await post('/eval/run', { limit: 20 });
-      renderMetrics(result?.metrics || {}, result?.by_type || {});
+      renderMetrics(result?.metrics || {}, result?.by_type || {}, result?.gates || [], result?.metrics_by_chain || {});
       renderDetails(result?.details || []);
       toast('评测完成', 'ok');
       await loadRuns();

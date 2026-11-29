@@ -25,6 +25,95 @@ export async function render(container) {
   let shown = PAGE_SIZE;
   let currentId = null;
 
+  /**
+   * 导入真实检验数据 CSV，并展示导入报告
+   */
+  async function openImportDialog() {
+    const picker = el('input', { type: 'file', accept: '.csv,text/csv' });
+    picker.style.display = 'none';
+    const body = el('div', { class: 'stack' }, [
+      el('div', { class: 'info-note', text: '支持企业自有表头（如 检验单号 / 检验项目 / 实测值 / 下限 / 上限），系统会自动映射、清洗脏数据并给出导入报告。' }),
+      picker,
+    ]);
+    const { modal } = await import('../ui.js');
+    const dialog = modal({
+      title: '导入真实检验数据 CSV',
+      body,
+      actions: [
+        { label: '取消' },
+        {
+          label: '选择文件并导入',
+          kind: 'primary',
+          onClick: () => {
+            if (!picker.files || !picker.files.length) {
+              toast('请先选择 CSV 文件', 'warn');
+              return false;
+            }
+            const form = new FormData();
+            form.append('file', picker.files[0]);
+            post('/inspections/import', form)
+              .then((result) => {
+                dialog.close();
+                showImportReport(result);
+                loadList();
+              })
+              .catch((err) => toast(err?.message || '导入失败', 'error'));
+            return false;
+          },
+        },
+      ],
+    });
+  }
+
+  /**
+   * 渲染导入报告
+   * @param {object} result 接口返回
+   */
+  async function showImportReport(result) {
+    const report = result.report || {};
+    const issues = report.issues || [];
+    const errors = issues.filter((item) => item.severity === 'error');
+    const warns = issues.filter((item) => item.severity === 'warn');
+    const issueRows = (list) => list.slice(0, 20).map((item) => el('div', { class: 'spc-row' }, [
+      el('span', { class: 'cap-label', text: `第 ${item.row} 行` }),
+      el('span', { class: 'cap-value', text: `${item.column || ''}：${item.reason || ''}` }),
+    ]));
+    const body = el('div', { class: 'stack' }, [
+      el('div', { class: 'kpi-grid' }, [
+        el('div', { class: 'kpi ok' }, [
+          el('div', { class: 'kpi-label', text: '导入批次' }),
+          el('div', { class: 'kpi-value', text: String(report.imported_batches ?? 0) }),
+        ]),
+        el('div', { class: 'kpi info' }, [
+          el('div', { class: 'kpi-label', text: '导入检验项' }),
+          el('div', { class: 'kpi-value', text: String(report.imported_items ?? 0) }),
+        ]),
+        el('div', { class: 'kpi danger' }, [
+          el('div', { class: 'kpi-label', text: '跳过行' }),
+          el('div', { class: 'kpi-value', text: String(report.skipped_rows ?? 0) }),
+        ]),
+        el('div', { class: 'kpi warn' }, [
+          el('div', { class: 'kpi-label', text: '问题条数' }),
+          el('div', { class: 'kpi-value', text: String(issues.length) }),
+        ]),
+      ]),
+      errors.length
+        ? el('div', { class: 'stack' }, [
+          el('div', { class: 'card-title', text: `错误（${errors.length}）` }),
+          ...issueRows(errors),
+        ])
+        : null,
+      warns.length
+        ? el('div', { class: 'stack' }, [
+          el('div', { class: 'card-title', text: `提示（${warns.length}）` }),
+          ...issueRows(warns),
+        ])
+        : null,
+    ]);
+    const { modal } = await import('../ui.js');
+    modal({ title: '导入报告', body, width: 'wide', actions: [{ label: '关闭' }] });
+  }
+
   /* ---------------- 页面头 ---------------- */
   container.appendChild(el('div', { class: 'page-head' }, [
     el('div', {}, [
@@ -32,6 +121,7 @@ export async function render(container) {
       el('div', { class: 'page-sub', text: '录入检验批次，系统按公差自动判定并计算过程能力' }),
     ]),
     el('div', { class: 'page-actions' }, [
+      el('button', { class: 'btn btn-sm', type: 'button', onclick: openImportDialog }, '导入真实数据 CSV'),
       el('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: openCreateDialog }, '新建检验批次'),
     ]),
   ]));

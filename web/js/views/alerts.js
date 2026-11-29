@@ -3,7 +3,7 @@
  * 接口：/alerts 系列
  * 功能：查看统计、扫描告警、AI 解读、确认/关闭、一键转不合格品单。
  */
-import { get, post } from '../api.js';
+import { get, post, put } from '../api.js';
 import {
   el, clear, toast, badge, emptyState, skeleton, fmtDateTime, fmtNum,
 } from '../ui.js';
@@ -302,15 +302,53 @@ export async function render(container) {
   async function showRules() {
     try {
       const rules = await get('/alerts/rules');
-      const body = el('div', { class: 'stack' }, (rules.rules || []).map((item) =>
-        el('div', { class: 'spc-row' }, [
-          el('span', { class: 'cap-label', text: RULE_LABELS[item.rule] || item.rule }),
-          el('span', { class: 'cap-value', text: item.description }),
-          el('span', { class: 'cap-value', text: JSON.stringify(item.config) }),
-        ])
-      ));
+      const rows = [];
+      (rules.rules || []).forEach((item) => {
+        const inputs = {};
+        const fields = Object.entries(item.config || {}).map(([key, value]) => {
+          const inputEl = el('input', { type: 'number', step: 'any', value: String(value) });
+          inputEl.style.width = '110px';
+          inputs[key] = inputEl;
+          const overridden = item.default && item.default[key] !== value;
+          return el('div', { class: 'row' }, [
+            el('span', { class: 'muted', style: { fontSize: '12px', minWidth: '150px' }, text: key }),
+            inputEl,
+            overridden ? badge('已覆盖', 'warn') : null,
+          ]);
+        });
+        rows.push(
+          el('div', { class: 'card', style: { marginBottom: '12px' } }, [
+            el('div', { class: 'card-head' }, [
+              el('div', { class: 'card-title', text: RULE_LABELS[item.rule] || item.rule }),
+              el('div', { class: 'muted', style: { fontSize: '12px' }, text: item.description }),
+            ]),
+            el('div', { class: 'card-body stack' }, [
+              ...fields,
+              el('button', {
+                class: 'btn btn-sm btn-primary',
+                type: 'button',
+                onclick: async () => {
+                  const config = {};
+                  Object.entries(inputs).forEach(([key, inputEl]) => {
+                    const parsed = Number(inputEl.value);
+                    config[key] = Number.isFinite(parsed) ? parsed : 0;
+                  });
+                  try {
+                    await put(`/alerts/rules/${item.rule}`, { config, level: 'warning' });
+                    toast('阈值已保存，下次扫描生效', 'ok');
+                    showRules();
+                  } catch (err) {
+                    toast(err?.message || '保存失败', 'error');
+                  }
+                },
+              }, '保存阈值'),
+            ]),
+          ])
+        );
+      });
+      const body = el('div', { class: 'stack' }, rows);
       const { modal } = await import('../ui.js');
-      modal({ title: '预警规则与阈值', body, width: 'wide', actions: [{ label: '关闭' }] });
+      modal({ title: '预警规则与阈值（可编辑）', body, width: 'wide', actions: [{ label: '关闭' }] });
     } catch (err) {
       toast(err?.message || '加载规则失败', 'error');
     }

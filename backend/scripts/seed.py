@@ -440,13 +440,35 @@ def run_eval(db) -> None:
     '''
     from app.services.evaluation import run_evaluation, save_eval_run
 
-    result = run_evaluation(db)
+    result = run_evaluation(db, chains=('legacy', 'agent'))
     run = save_eval_run(db, '命令行评测', result)
     metrics = result.get('metrics', {})
-    print('评测指标：')
+    print('评测指标（主链路 agent）：')
     for key, value in metrics.items():
         print(f'  {key}: {value}')
-    print(f'运行记录 ID：{run.id}')
+
+    by_chain = result.get('metrics_by_chain') or {}
+    if len(by_chain) > 1:
+        print('\n新旧链路对照：')
+        keys = ('hit_at_k', 'recall', 'mrr', 'key_fact_recall',
+                'subquestion_coverage', 'numeric_groundedness', 'citation_coverage')
+        header = '指标'.ljust(24) + ''.join(name.ljust(14) for name in by_chain)
+        print(header)
+        for key in keys:
+            row = key.ljust(24)
+            for name in by_chain:
+                row += str(by_chain[name].get(key, '-')).ljust(14)
+            print(row)
+
+    gates = result.get('gates') or []
+    if gates:
+        print('\n回归门禁：')
+        for gate in gates:
+            status = 'PASS' if gate.get('passed') else ('SKIP' if gate.get('passed') is None else 'FAIL')
+            note = f"（{gate.get('note')}）" if gate.get('note') else ''
+            print(f"  [{status}] {gate.get('gate')} {gate.get('metric')}: "
+                  f"{gate.get('value')} {gate.get('cmp')} {gate.get('threshold')} {note}")
+    print(f'\n运行记录 ID：{run.id}')
 
 
 def main() -> int:

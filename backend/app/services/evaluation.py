@@ -59,12 +59,52 @@ def _is_relevant(chunk: object, doc_ids: set[str], doc_nos: set[str]) -> bool:
     return bool(chunk_no) and chunk_no in doc_nos
 
 
-def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict:
+
+#: 带单位的数值（如 50.025 mm、30 天、3 批次、12%）
+UNIT_NUMBER_RE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(%|mm|μm|um|nm|℃|度|天|日|小时|件|批次|批|条|次|个月|年|HRC|级|点)"
+)
+
+
+def _numeric_groundedness(answer: str, citations: list[dict], used_indexes: set[str]) -> float:
+    """数值接地性：答案里带单位的数值是否原样出现在被引用的片段中。
+
+    这是制造业问答最危险的幻觉形式——数值错一点点就会导致误判，
+    因此作为硬门禁指标（要求不低于 0.95）。
+
+    :param answer: 回答文本
+    :param citations: 引用列表
+    :param used_indexes: 答案里实际用到的引用编号集合
+    :return: 0~1 的接地率
+    """
+    text = CITATION_RE.sub("", answer or "")
+    values = {match.group(1) for match in UNIT_NUMBER_RE.finditer(text)}
+    # 纯小数也算（没有单位的规格值，如 50.025）
+    values |= {value for value in re.findall(r"\d+\.\d+", text)}
+    if not values:
+        return 1.0
+    cited = " ".join(
+        str(item.get("snippet") or "")
+        for item in (citations or [])
+        if str(item.get("index")) in used_indexes
+    )
+    if not cited:
+        return 0.0
+    grounded = sum(1 for value in values if value in cited)
+    return round(grounded / len(values), 4)
+
+def evaluate_case(
+    db: Session,
+    case: EvalCase,
+    with_answer: bool = True,
+    chain: str = "agent",
+) -> dict:
     """评测单条用例，返回该用例的各项指标明细。
 
     :param db: 数据库会话
     :param case: 评测用例
     :param with_answer: 是否额外调用大模型生成答案并统计忠实度
+    :param chain: 答题链路，``agent`` 走智能体，``legacy`` 走原始单轮检索问答
     :return: 明细字典
     """
     from app.services.rag.retriever import retrieve
@@ -125,6 +165,8 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
         "citation_count": 0,
         "faithfulness": None,
         "citation_coverage": None,
+        "numeric_groundedness": None,
+        "chain": chain,
         "abstained": False,
         "answer_type": getattr(case, "answer_type", "factoid") or "factoid",
         "key_fact_recall": None,
@@ -137,15 +179,28 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
         try:
             from app.services.rag.pipeline import answer_question
 
-            answer = answer_question(
-                db,
-                case.question,
-                kb_ids=kb_ids,
-                # 多轮用例把既往对话传进去，检验改写消歧能力
-                history=list(case.turns or []),
-                top_k=settings.context_top_k,
-                use_rerank=False,
-            )
+            if chain == "legacy":
+                # 对照链路：原始单轮检索问答（不走智能体）
+                from app.services.rag.pipeline import _legacy_answer_question
+
+                answer = _legacy_answer_question(
+                    db,
+                    case.question,
+                    kb_ids=kb_ids,
+                    history=list(case.turns or []),
+                    top_k=settings.context_top_k,
+                    use_rerank=False,
+                )
+            else:
+                answer = answer_question(
+                    db,
+                    case.question,
+                    kb_ids=kb_ids,
+                    # 多轮用例把既往对话传进去，检验改写消歧能力
+                    history=list(case.turns or []),
+                    top_k=settings.context_top_k,
+                    use_rerank=False,
+                )
             answer_text = answer.answer or ""
             detail["citation_count"] = len(answer.citations or [])
             detail["answer"] = answer_text[:500]
@@ -156,6 +211,10 @@ def evaluate_case(db: Session, case: EvalCase, with_answer: bool = True) -> dict
             used = [mark for mark in markers if mark in valid_indexes]
             detail["faithfulness"] = 1.0 if used else 0.0
             detail["citation_coverage"] = round(len(used) / len(markers), 4) if markers else 0.0
+            detail["numeric_groundedness"] = _numeric_groundedness(
+                answer_text, answer.citations or [], set(used)
+            )
+            detail["chain"] = chain
             # 模型主动声明依据不足，属于期望行为，单独统计不计入忠实度
             detail["abstained"] = NO_ANSWER_MARK in answer_text
             detail["answer_type"] = getattr(case, "answer_type", "factoid") or "factoid"
@@ -237,53 +296,22 @@ def _average(values: list[float]) -> float:
     return round(sum(values) / len(values), 4)
 
 
-def run_evaluation(db: Session, limit: int = 50, with_answer: bool = True) -> dict:
-    """批量评测所有启用的用例并汇总指标。
 
-    :param db: 数据库会话
-    :param limit: 最多评测的用例数量
-    :param with_answer: 是否调用大模型生成答案以统计忠实度
-    :return: ``{'metrics': {...}, 'details': [...]}``
+def _aggregate_metrics(details: list[dict]) -> dict:
+    """把逐条明细汇总成指标字典。
+
+    :param details: 明细列表
+    :return: 指标字典
     """
-    cases = db.scalars(
-        select(EvalCase).where(EvalCase.enabled.is_(True)).order_by(EvalCase.created_at).limit(limit)
-    ).all()
-
-    details: list[dict] = []
-    for case in cases:
-        try:
-            details.append(evaluate_case(db, case, with_answer=with_answer))
-        except Exception as exc:  # noqa: BLE001 - 单条用例异常不中断整轮评测
-            logger.exception("评测用例执行失败 case_id=%s: %s", case.id, exc)
-            details.append(
-                {
-                    "case_id": case.id,
-                    "question": case.question,
-                    "category": case.category,
-                    "hit_at_k": 0.0,
-                    "recall": 0.0,
-                    "mrr": 0.0,
-                    "keyword_coverage": 0.0,
-                    "latency_ms": 0,
-                    "retrieved": 0,
-                    "citation_count": 0,
-                    "faithfulness": None,
-                    "answer": "",
-                    "error": str(exc)[:300],
-                }
-            )
-
     faithfulness = [d["faithfulness"] for d in details if d.get("faithfulness") is not None]
-    # 召回类指标只对「标注了期望文档」的用例求平均：
-    # 由反馈转化而来的用例没有期望文档，计入平均会人为拉低指标
+    # 召回类指标只对「标注了期望文档」的用例求平均
     scoped = [d for d in details if d.get("has_expected")]
-    metrics = {
+    return {
         "total": len(details),
         "scored": len(scoped),
         "hit_at_k": _average([d["hit_at_k"] for d in scoped]),
         "recall": _average([d["recall"] for d in scoped]),
         "mrr": _average([d["mrr"] for d in scoped]),
-        # 关键词覆盖率只对标注了期望关键词的用例求平均
         "keyword_coverage": _average(
             [d["keyword_coverage"] for d in details if (d.get("expected_keywords") or [])]
         ),
@@ -294,13 +322,25 @@ def run_evaluation(db: Session, limit: int = 50, with_answer: bool = True) -> di
         "subquestion_coverage": _average(
             [d["subquestion_coverage"] for d in details if d.get("subquestion_coverage") is not None]
         ),
-        "citation_coverage": _average([d.get("citation_coverage", 0.0) for d in details]),
+        "numeric_groundedness": _average(
+            [d["numeric_groundedness"] for d in details if d.get("numeric_groundedness") is not None]
+        ),
+        "citation_coverage": _average(
+            [d["citation_coverage"] for d in details if d.get("citation_coverage") is not None]
+        ),
         "abstain_rate": _average([1.0 if d.get("abstained") else 0.0 for d in details]),
         "avg_latency_ms": _average([d["latency_ms"] for d in details]),
         "avg_citation_count": _average([d["citation_count"] for d in details]),
         "top_k": settings.retrieval_top_k,
     }
-    # 按问法类型分组：口语型、多轮型是否明显弱于事实型，一眼可见
+
+
+def _aggregate_by_type(details: list[dict]) -> dict:
+    """按问法类型分组汇总。
+
+    :param details: 明细列表
+    :return: 分组指标字典
+    """
     by_type: dict[str, dict] = {}
     for detail in details:
         bucket = by_type.setdefault(
@@ -318,16 +358,104 @@ def run_evaluation(db: Session, limit: int = 50, with_answer: bool = True) -> di
         bucket["hit_at_k"].append(detail.get("hit_at_k", 0.0))
         bucket["recall"].append(detail.get("recall", 0.0))
         bucket["mrr"].append(detail.get("mrr", 0.0))
+        bucket["latency_ms"].append(detail.get("latency_ms", 0))
         if detail.get("key_fact_recall") is not None:
             bucket["key_fact_recall"].append(detail["key_fact_recall"])
-        bucket["latency_ms"].append(detail.get("latency_ms", 0))
     for bucket in by_type.values():
         for key in ("hit_at_k", "recall", "mrr", "key_fact_recall"):
             bucket[key] = _average(bucket[key])
         bucket["avg_latency_ms"] = round(sum(bucket["latency_ms"]) / max(1, bucket["count"]), 1)
+    return by_type
+
+def run_evaluation(
+    db: Session,
+    limit: int = 50,
+    with_answer: bool = True,
+    chains: tuple[str, ...] = ("legacy", "agent"),
+) -> dict:
+    """批量评测所有启用的用例并汇总指标。
+
+    支持同时跑多条链路（``legacy`` 原始单轮检索问答 / ``agent`` 智能体），
+    产出对照数据与回归门禁结果。
+
+    :param db: 数据库会话
+    :param limit: 最多评测的用例数量
+    :param with_answer: 是否调用大模型生成答案以统计忠实度
+    :param chains: 要跑的链路
+    :return: ``{'metrics': ..., 'metrics_by_chain': ..., 'gates': ..., 'details': ...}``
+    """
+    cases = db.scalars(
+        select(EvalCase).where(EvalCase.enabled.is_(True)).order_by(EvalCase.created_at).limit(limit)
+    ).all()
+
+    metrics_by_chain: dict[str, dict] = {}
+    by_type_by_chain: dict[str, dict] = {}
+    details_by_chain: dict[str, list[dict]] = {}
+
+    for chain in chains or ("agent",):
+        details = _run_chain(db, cases, with_answer=with_answer, chain=chain)
+        details_by_chain[chain] = details
+        metrics_by_chain[chain] = _aggregate_metrics(details)
+        by_type_by_chain[chain] = _aggregate_by_type(details)
+
+    # 以最后一条链路作为主结果（默认 agent），legacy 作为基线
+    primary = chains[-1] if chains else "agent"
+    metrics = metrics_by_chain.get(primary, {})
+    details = details_by_chain.get(primary, [])
+
+    gates: list[dict] = []
+    baseline = metrics_by_chain.get("legacy")
+    if baseline and primary != "legacy":
+        from app.services.evaluation_gates import evaluate_gates
+
+        gates = evaluate_gates(metrics, baseline)
 
     logger.info("评测完成 cases=%s metrics=%s", len(details), metrics)
-    return {"metrics": metrics, "by_type": by_type, "details": details}
+    return {
+        "metrics": metrics,
+        "by_type": by_type_by_chain.get(primary, {}),
+        "metrics_by_chain": metrics_by_chain,
+        "by_type_by_chain": by_type_by_chain,
+        "gates": gates,
+        "details": details,
+    }
+
+
+def _run_chain(db: Session, cases: list, with_answer: bool, chain: str) -> list[dict]:
+    """跑一条链路的逐用例评测。
+
+    :param db: 数据库会话
+    :param cases: 用例列表
+    :param with_answer: 是否生成答案
+    :param chain: 链路名
+    :return: 明细列表
+    """
+    details: list[dict] = []
+    for case in cases:
+        try:
+            details.append(evaluate_case(db, case, with_answer=with_answer, chain=chain))
+        except Exception as exc:  # noqa: BLE001 - 单条用例异常不中断整轮评测
+            logger.exception("评测用例执行失败 case_id=%s: %s", case.id, exc)
+            details.append(
+                {
+                    "case_id": case.id,
+                    "question": case.question,
+                    "category": case.category,
+                    "chain": chain,
+                    "hit_at_k": 0.0,
+                    "recall": 0.0,
+                    "mrr": 0.0,
+                    "keyword_coverage": 0.0,
+                    "latency_ms": 0,
+                    "retrieved": 0,
+                    "citation_count": 0,
+                    "faithfulness": None,
+                    "answer": "",
+                    "error": str(exc)[:300],
+                }
+            )
+    return details
+
 
 
 def save_eval_run(db: Session, name: str, result: dict) -> EvalRun:
@@ -342,6 +470,8 @@ def save_eval_run(db: Session, name: str, result: dict) -> EvalRun:
         name=name or "评测运行",
         metrics=result.get("metrics", {}) or {},
         by_type=result.get("by_type", {}) or {},
+        metrics_by_chain=result.get("metrics_by_chain", {}) or {},
+        gates=result.get("gates", []) or [],
         details=result.get("details", []) or [],
     )
     db.add(run)

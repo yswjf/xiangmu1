@@ -81,6 +81,8 @@ class EvalRunOut(BaseModel):
     name: str = ""
     metrics: dict = Field(default_factory=dict)
     by_type: dict = Field(default_factory=dict)
+    metrics_by_chain: dict = Field(default_factory=dict)
+    gates: list = Field(default_factory=list)
     details: list = Field(default_factory=list)
     created_at: datetime | None = None
 

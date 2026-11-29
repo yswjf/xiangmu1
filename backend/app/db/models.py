@@ -230,13 +230,15 @@ class EvalCase(Base):
     expected_kb_ids: Mapped[list] = mapped_column(JSONB, default=list)
     category: Mapped[str] = mapped_column(String(64), default="通用")
     # 问法类型：factoid / colloquial / multi_part / boundary / followup
-    answer_type: Mapped[str] = mapped_column(String(32), default="factoid")
+    answer_type: Mapped[str] = mapped_column(
+        String(32), default="factoid", server_default="factoid"
+    )
     # 答案里必须出现的关键事实
-    must_include: Mapped[list] = mapped_column(JSONB, default=list)
+    must_include: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     # 多部件用例的期望子问题
-    expected_subquestions: Mapped[list] = mapped_column(JSONB, default=list)
+    expected_subquestions: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     # 多轮用例的既往对话
-    turns: Mapped[list] = mapped_column(JSONB, default=list)
+    turns: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -247,7 +249,9 @@ class EvalRun(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(128), default="")
     metrics: Mapped[dict] = mapped_column(JSONB, default=dict)
-    by_type: Mapped[dict] = mapped_column(JSONB, default=dict)
+    by_type: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    metrics_by_chain: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    gates: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     details: Mapped[list] = mapped_column(JSONB, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -355,6 +359,22 @@ class QualityAlert(Base):
     closed_by: Mapped[str] = mapped_column(String(64), default="")
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AlertThreshold(Base):
+    """告警规则阈值配置（运营可调，默认取代码内置值）。"""
+
+    __tablename__ = "alert_thresholds"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    rule: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    level: Mapped[str] = mapped_column(String(16), default="warning")
+    config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_by: Mapped[str] = mapped_column(String(64), default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class QaFeedback(Base):

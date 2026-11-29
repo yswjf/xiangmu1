@@ -337,6 +337,7 @@ def answer_node(state: AgentState, llm: AgentLLM) -> dict[str, Any]:
             {
                 'role': 'user',
                 'content': ANSWER_USER.format(
+                    rewritten=state.get('rewritten_question') or sub.get('question', ''),
                     question=sub.get('question', ''),
                     contexts=_format_contexts(contexts, indexes),
                 ),

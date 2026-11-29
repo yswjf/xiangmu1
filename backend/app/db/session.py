@@ -48,6 +48,7 @@ _IDEMPOTENT_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("eval_cases", "must_include", "JSONB DEFAULT '[]'::jsonb"),
     ("eval_cases", "expected_subquestions", "JSONB DEFAULT '[]'::jsonb"),
     ("eval_cases", "turns", "JSONB DEFAULT '[]'::jsonb"),
+    ("eval_runs", "by_type", "JSONB DEFAULT '{}'::jsonb"),
 )
 
 

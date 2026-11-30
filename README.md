@@ -213,7 +213,7 @@ make clean    # 停止并清空数据卷
 | POST | `/chat/stream` | SSE 流式问答（citations、delta、done） |
 | GET | `/conversations` `/conversations/{id}/messages` | 会话与消息历史 |
 | POST | `/inspections` | 新建检验批次并自动判定 |
-| POST | `/inspections/import` | CSV 批量导入检验数据 |
+| POST | `/inspections/import` | 导入 CSV 检验数据（支持企业自有表头与脏数据清洗），返回逐行导入报告 |
 | GET | `/inspections` `/inspections/{id}` | 检验批次列表与详情 |
 | GET | `/inspections/{id}/summary` `/inspections/{id}/spc` | 合格率汇总与 SPC 分析 |
 | POST | `/quality/defect-analysis` | 缺陷根因分析（5Why + 鱼骨图 + CAPA） |
@@ -221,7 +221,7 @@ make clean    # 停止并清空数据卷
 | GET | `/reports` `/reports/{id}` | 报告列表与详情 |
 | GET | `/reports/{id}/export?format=md\|docx` | 导出 Markdown 或 Word |
 | GET POST | `/eval/cases` | 评测用例管理 |
-| POST | `/eval/run` | 执行评测，返回指标与明细 |
+| POST | `/eval/run` | 执行评测，支持 `chains` 同时跑 legacy 与 agent 两条链路并给出回归门禁结论 |
 | GET POST | `/ncrs` | 不合格品单列表与开立 |
 | GET | `/ncrs/{id}` | 不合格品单详情（含流转事件与可执行动作） |
 | POST | `/ncrs/{id}/transitions` | 状态流转（非法流转返回 409） |
@@ -229,7 +229,7 @@ make clean    # 停止并清空数据卷
 | GET | `/ncrs/{id}/impact` | 影响范围分析（同批次/同产线/同特性 + 隔离建议） |
 | POST | `/ncrs/{id}/report` | 生成关联 8D 报告 |
 | GET | `/alerts` | 质量预警列表 |
-| GET | `/alerts/summary` `/alerts/rules` | 预警统计与规则阈值 |
+| GET | `/alerts/summary` `/alerts/rules` | 预警统计、生效规则阈值与库内覆盖记录 |
 | POST | `/alerts/scan` | 手动扫描检验数据生成预警 |
 | POST | `/alerts/{id}/interpret` | AI 解读预警 |
 | POST | `/alerts/{id}/acknowledge` `/close` | 确认或关闭预警 |
@@ -237,6 +237,7 @@ make clean    # 停止并清空数据卷
 | GET POST | `/loop/publications` `/loop/publish` | 知识沉淀记录与把质量事件沉淀为知识条目 |
 | GET POST | `/loop/feedback` | 问答反馈 |
 | POST | `/loop/feedback/{id}/to-eval-case` | 反馈转评测用例 |
+| PUT | `/alerts/rules/{rule}` | 覆盖某条预警规则的阈值（质量主管权限） |
 | GET | `/dashboard/overview` | 仪表盘汇总数据 |
 | GET | `/health` | 健康检查（数据库、队列、模型状态） |
 

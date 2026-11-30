@@ -6,7 +6,7 @@
  *   {"type":"citations","citations":[...]} / {"type":"delta","content":"..."}
  *   {"type":"done","answer":"...","elapsed_ms":123,"mock":false,"llm_model":"deepseek-chat"}
  */
-import { get, streamSSE } from '../api.js';
+import { get, post, streamSSE } from '../api.js';
 import { el, clear, toast, esc, emptyState, fmtNum } from '../ui.js';
 
 /* ------------------------------------------------------------------ */

@@ -170,6 +170,11 @@ export function post(path, body, opts = {}) {
   return request(path, { ...opts, method: 'POST', body });
 }
 
+/** PUT 快捷方法 */
+export function put(path, body, opts = {}) {
+  return request(path, { ...opts, method: 'PUT', body });
+}
+
 /** DELETE 快捷方法 */
 export function del(path, opts = {}) {
   return request(path, { ...opts, method: 'DELETE' });

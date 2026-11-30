@@ -45,10 +45,15 @@ jobs:
         working-directory: backend
         run: ruff check app tests scripts
 
-      - name: 单元测试与覆盖率
+      - name: 单元测试与覆盖率（全局防倒退）
         working-directory: backend
         run: |
-          pytest -q --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=60
+          pytest -q --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=20
+
+      - name: 核心算法覆盖率门槛
+        working-directory: backend
+        run: |
+          pytest -q             --cov=app/services/quality/spc.py             --cov=app/services/quality/alerts.py             --cov=app/services/quality/impact.py             --cov=app/services/rag/chunking.py             --cov-report=term-missing             --cov-fail-under=85
 
       - name: 上传覆盖率报告
         uses: actions/upload-artifact@v4

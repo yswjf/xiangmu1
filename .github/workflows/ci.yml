@@ -53,7 +53,13 @@ jobs:
       - name: 核心算法覆盖率门槛
         working-directory: backend
         run: |
-          pytest -q             --cov=app/services/quality/spc.py             --cov=app/services/quality/alerts.py             --cov=app/services/quality/impact.py             --cov=app/services/rag/chunking.py             --cov-report=term-missing             --cov-fail-under=85
+          pytest -q \
+            --cov=app.services.quality.spc \
+            --cov=app.services.quality.alerts \
+            --cov=app.services.quality.impact \
+            --cov=app.services.rag.chunking \
+            --cov-report=term-missing \
+            --cov-fail-under=85
 
       - name: 上传覆盖率报告
         uses: actions/upload-artifact@v4

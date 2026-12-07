@@ -334,7 +334,7 @@ flowchart LR
 
 ## 姊妹项目与技术演进线（logi-dispatch-mas）
 
-> 姊妹项目仓库在本机 `C:/Users/yangf/logi-dispatch-mas`，主题是「多智能体编排框架 + 智慧物流调度与异常闭环处置」。
+> 姊妹项目仓库：[yswjf/xiangmu2](https://github.com/yswjf/xiangmu2)，主题是「多智能体编排框架 + 智慧物流调度与异常闭环处置」。
 
 **技术演进线**：从「单智能体怎么把知识用好」到「多智能体怎么把流程跑对」。
 

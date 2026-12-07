@@ -167,6 +167,7 @@ docker compose --profile full up -d   # 或与后端一起起
 - `/api/` 由 nginx 反代到 `api:8000`，**不需要后端放开 CORS**，SSE（`/chat/stream`）已关闭代理缓冲
 - 若把前端放到别的域名/端口，改 `web/js/config.js` 里的 `apiBase`（或 `index.html` 里的 `<meta name="api-base">`），此时后端需放开 `CORS_ORIGINS`
 - `web/Dockerfile` + `web/nginx.conf` 可直接复用到任意静态托管环境
+- 前端自检脚本支持指定地址：`BASE_URL=http://127.0.0.1:8080/ node scripts/ui_check.mjs`
 
 ### 常用命令
 

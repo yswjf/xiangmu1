@@ -9,8 +9,28 @@
  */
 import { toast } from './ui.js';
 
-/** 后端 API 根路径（契约规定所有业务路径前缀为 /api/v1） */
-export const API_BASE = '/api/v1';
+/**
+ * 后端 API 根路径（契约规定所有业务路径前缀为 /api/v1）
+ *
+ * 三级回退，支持前端与后端解耦部署：
+ *   1. window.__APP_CONFIG__.apiBase（web/js/config.js，运行时可改）
+ *   2. <meta name="api-base" content="...">
+ *   3. 默认同源 /api/v1
+ */
+function resolveApiBase() {
+  const fromConfig = typeof window !== 'undefined' && window.__APP_CONFIG__
+    ? String(window.__APP_CONFIG__.apiBase || '').trim()
+    : '';
+  if (fromConfig) return fromConfig;
+  if (typeof document !== 'undefined') {
+    const meta = document.querySelector('meta[name="api-base"]');
+    const fromMeta = meta ? String(meta.getAttribute('content') || '').trim() : '';
+    if (fromMeta) return fromMeta;
+  }
+  return '/api/v1';
+}
+
+export const API_BASE = resolveApiBase();
 
 const TOKEN_KEY = 'mfgqc.token';
 const USER_KEY = 'mfgqc.user';

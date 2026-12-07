@@ -135,6 +135,28 @@ services:
     networks:
       - mfgqc
 
+  # 前端独立部署：nginx 静态托管 + /api 反向代理到 api 容器（前后端解耦）
+  web:
+    build:
+      context: ./web
+      args:
+        BASE_IMAGE: ${NGINX_IMAGE:-docker.m.daocloud.io/library/nginx:alpine}
+    image: mfg-qc-web:latest
+    container_name: mfgqc-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      - api
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - mfgqc
+
 volumes:
   pgdata:
   redisdata:

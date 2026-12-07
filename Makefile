@@ -1,6 +1,6 @@
 # 便捷命令（需要 Docker 与 GNU make）
 
-.PHONY: help up down logs ps rebuild seed test smoke eval clean
+.PHONY: help up down logs ps rebuild seed test smoke eval web-up web-down clean
 
 help:
 	@echo "make up      启动全部服务（首次会构建镜像）"
@@ -10,6 +10,8 @@ help:
 	@echo "make test    运行后端单元测试"
 	@echo "make eval    运行 RAG 评测"
 	@echo "make smoke   执行接口冒烟测试"
+	@echo "make web-up  只启动独立前端（nginx 静态托管，8080 端口）"
+	@echo "make web-down 停止独立前端"
 	@echo "make clean   停止并清空数据卷"
 
 up:
@@ -17,6 +19,12 @@ up:
 
 down:
 	docker compose down
+
+web-up:
+	docker compose up -d --build web
+
+web-down:
+	docker compose stop web
 
 ps:
 	docker compose ps

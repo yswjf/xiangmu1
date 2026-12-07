@@ -94,6 +94,9 @@ mfg-qc-rag/
 │   ├── scripts/             # seed.py、download_models.py
 │   └── tests/               # 单元测试
 ├── web/                     # 零构建前端（index.html + css + js）
+│   ├── js/config.js         # 运行时 API 基址配置（前后端解耦）
+│   ├── Dockerfile           # 前端独立部署镜像（nginx 静态托管）
+│   └── nginx.conf           # 静态托管 + /api 反向代理（含 SSE 配置）
 ├── data/
 │   ├── knowledge_base/      # 示例规范语料（含 index.json 元数据）
 │   └── samples/             # 检验样例、SPC 样例、评测用例
@@ -151,6 +154,20 @@ docker compose exec api python scripts/seed.py --all   # 导入知识库与演�
 
 打开 http://localhost:8000 ，使用默认账号登录：用户名 `admin`，密码 `admin12345`。
 
+### 前端独立部署（前后端解耦）
+
+前端是纯静态资源（原生 ES Module，无构建），默认由 API 容器在 `/` 路径下托管；也可以拆出来单独部署：
+
+```bash
+docker compose up -d web       # 只起前端（nginx 静态托管 + /api 反向代理到 api 容器）
+docker compose --profile full up -d   # 或与后端一起起
+```
+
+- 前端入口：http://localhost:8080（端口用 `WEB_PORT` 覆盖）
+- `/api/` 由 nginx 反代到 `api:8000`，**不需要后端放开 CORS**，SSE（`/chat/stream`）已关闭代理缓冲
+- 若把前端放到别的域名/端口，改 `web/js/config.js` 里的 `apiBase`（或 `index.html` 里的 `<meta name="api-base">`），此时后端需放开 `CORS_ORIGINS`
+- `web/Dockerfile` + `web/nginx.conf` 可直接复用到任意静态托管环境
+
 ### 常用命令
 
 ```bash
@@ -160,6 +177,8 @@ make seed     # 导入知识库、评测用例、演示检验数据
 make test     # 运行单元测试
 make eval     # 执行一次 RAG 评测并打印指标
 make smoke    # 接口冒烟测试
+make web-up   # 只启动独立前端（8080）
+make web-down # 停止独立前端
 make down     # 停止
 make clean    # 停止并清空数据卷
 ```

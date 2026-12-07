@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="api-base" content="/api/v1" />
   <title>制造业智能质检与质量报告系统</title>
   <!-- 静态资源全部为本地相对路径，无任何 CDN 外链，离线可用 -->
   <link rel="stylesheet" href="./css/app.css" />
@@ -79,6 +80,8 @@
     </div>
   </div>
 
+  <!-- 前端运行时配置：独立部署时把 apiBase 改成后端地址（需后端放开 CORS） -->
+  <script src="./js/config.js"></script>
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>

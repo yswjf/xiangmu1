@@ -30,13 +30,13 @@ class LLMResponse:
 class LLMClient:
     '''统一的大模型调用入口。
 
-    - 配置了 ``DEEPSEEK_API_KEY`` 时走 DeepSeek 官方 OpenAI 兼容接口；
+    - 配置了 ``LLM_API_KEY``（或旧的 ``DEEPSEEK_API_KEY``）时走 OpenAI 兼容接口；
     - 未配置时进入演示（mock）模式：返回可读的说明文本，保证链路可跑通。
     '''
 
     def __init__(self) -> None:
         self._client = None
-        self.mock = not bool(settings.deepseek_api_key)
+        self.mock = not bool(settings.resolved_llm_api_key)
 
     @property
     def model(self) -> str:
@@ -47,8 +47,8 @@ class LLMClient:
             from openai import OpenAI
 
             self._client = OpenAI(
-                api_key=settings.deepseek_api_key,
-                base_url=settings.deepseek_base_url,
+                api_key=settings.resolved_llm_api_key,
+                base_url=settings.resolved_llm_base_url,
                 timeout=settings.llm_timeout,
                 max_retries=0,
             )
@@ -61,9 +61,9 @@ class LLMClient:
                 question = message.get('content', '')
                 break
         return (
-            '[演示模式] 当前未配置 DEEPSEEK_API_KEY，无法调用真实大模型。\n'
+            '[演示模式] 当前未配置 LLM_API_KEY，无法调用真实大模型。\n'
             f'你的提问：{question[:300]}\n'
-            '请在 .env 中填入 DEEPSEEK_API_KEY 后重启 api 服务，即可获得带引用溯源的专业回答。'
+            '请在 .env 中填入 LLM_API_KEY 后重启 api 服务，即可获得带引用溯源的专业回答。'
         )
 
     def chat(

@@ -65,6 +65,9 @@ export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel
 
 /** 数字格式化，非法值显示为 '-' */
 export function fmtNum(value, digits = 2) {
+  // null / undefined 表示"本次未测量"（例如只跑了检索侧评测），
+  // 不能当成 0 显示，否则会把"没测"说成"测了得 0 分"。
+  if (value === null || value === undefined || value === '') return '-';
   const n = Number(value);
   if (!Number.isFinite(n)) return '-';
   return n.toFixed(digits);

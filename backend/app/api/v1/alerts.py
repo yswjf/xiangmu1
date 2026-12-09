@@ -126,7 +126,8 @@ def update_rule(
     """覆盖某条规则的阈值（质量主管权限），保存后对新扫描立即生效。
 
     :param rule: 规则名
-    :param payload: ``{"config": {...}, "level": "warning"}``
+    :param payload: ``{"config": {...}, "level": "warning", "enabled": true}``；
+        ``enabled`` 缺省为 true，传 false 表示停用该规则（停用后不再参与扫描）
     :param db: 数据库会话
     :param user: 当前用户
     :return: 更新后的规则
@@ -134,6 +135,7 @@ def update_rule(
     """
     from app.services.quality.alert_config import save_threshold
 
+    enabled = payload.get('enabled')
     try:
         row = save_threshold(
             db,
@@ -141,6 +143,7 @@ def update_rule(
             payload.get('config') or {},
             level=str(payload.get('level') or 'warning'),
             operator=user.username,
+            enabled=True if enabled is None else bool(enabled),
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

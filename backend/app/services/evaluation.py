@@ -289,10 +289,14 @@ def _subquestion_coverage(answer: str, expected_subquestions: list[str]) -> floa
                 break
     return round(covered / len(groups), 4)
 
-def _average(values: list[float]) -> float:
-    """求平均值，空集合返回 0.0。"""
+def _average(values: list[float]) -> float | None:
+    """求平均值；空集合返回 ``None``（表示该指标本次不适用）。
+
+    这里不能返回 0.0：只跑检索侧评测（``with_answer=False``）时，答案侧指标
+    根本没有样本，若返回 0.0 会让"未测量"看起来像"测了但得 0 分"。
+    """
     if not values:
-        return 0.0
+        return None
     return round(sum(values) / len(values), 4)
 
 

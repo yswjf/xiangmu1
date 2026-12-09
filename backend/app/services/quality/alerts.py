@@ -33,6 +33,8 @@ DEFAULT_ALERT_CONFIG: dict[str, Any] = {
 
 #: 单个批次最多产生多少条告警（控噪用，非规则阈值）
 MAX_ALERTS_PER_INSPECTION = 5
+#: 单批次告警上限在配置字典里的键名（顶层参数，不是规则）
+MAX_PER_INSPECTION_KEY = 'max_per_inspection'
 
 #: 告警级别
 ALERT_LEVELS: tuple[str, ...] = ('critical', 'warning', 'info')
@@ -216,10 +218,11 @@ def check_control_violation(inspection: dict, config: dict) -> list[dict]:
         if len(values) < 2:
             continue
         chart = xbar_r_chart(values, subgroup=int(rule_config['subgroup']))
-        violations = chart.get('violations') or []
+        violations = list(chart.get('violations') or []) + list(chart.get('r_violations') or [])
         if not violations:
             continue
-        level = 'critical' if any(item.get('rule') == 'beyond_control_limit' for item in violations) else 'warning'
+        critical_rules = {'beyond_control_limit', 'r_beyond_control_limit'}
+        level = 'critical' if any(item.get('rule') in critical_rules for item in violations) else 'warning'
         rules = '、'.join(item.get('rule', '') for item in violations)
         alerts.append(
             _base_alert(
@@ -234,6 +237,9 @@ def check_control_violation(inspection: dict, config: dict) -> list[dict]:
                     'cl': chart.get('cl'),
                     'ucl': chart.get('ucl'),
                     'lcl': chart.get('lcl'),
+                    'rcl': chart.get('rcl'),
+                    'rucl': chart.get('rucl'),
+                    'rlcl': chart.get('rlcl'),
                     'violations': violations,
                 },
                 suggested_action='按判异规则定位异常点，确认是否存在刀具磨损、夹具松动或来料波动。',
@@ -318,22 +324,53 @@ def check_consecutive_out_of_spec(history: list[dict], index: int, config: dict)
     return alerts
 
 
+def merge_alert_config(config: dict | None) -> dict[str, dict]:
+    '''把配置合并成最终生效的规则阈值。
+
+    - ``config`` 为 None：使用全部默认规则；
+    - ``config`` 不为 None：只有出现在 ``config`` 里的规则才生效（被停用的规则
+      不会被默认值"复活"），阈值为默认值与 ``config`` 覆盖值的合并结果。
+
+    :param config: 规则阈值配置（可为 None）
+    :return: 规则 -> 阈值字典
+    '''
+    if config is None:
+        return {rule: dict(thresholds) for rule, thresholds in DEFAULT_ALERT_CONFIG.items()}
+    merged: dict[str, dict] = {}
+    for rule in ALERT_RULES:
+        if rule not in config:
+            continue
+        thresholds = dict(DEFAULT_ALERT_CONFIG.get(rule, {}))
+        overrides = config.get(rule) or {}
+        if isinstance(overrides, dict):
+            thresholds.update(overrides)
+        merged[rule] = thresholds
+    return merged
+
+
 def evaluate_alerts(inspections: list[dict], config: dict | None = None) -> list[dict]:
     '''对一批检验批次执行全部预警规则。
 
     :param inspections: 检验批次快照列表（由 inspection_snapshot 生成）
-    :param config: 规则阈值配置，缺省用 DEFAULT_ALERT_CONFIG
+    :param config: 规则阈值配置，缺省用 DEFAULT_ALERT_CONFIG；传入时以它为准——
+        只有出现在 config 里的规则才会被评估（停用的规则不会再被默认值复活），
+        每条规则的阈值为默认值与 config 覆盖值的合并结果
     :return: 告警列表
     '''
-    cfg = {**DEFAULT_ALERT_CONFIG, **(config or {})}
+    cfg = merge_alert_config(config)
     ordered = sorted(inspections or [], key=lambda item: str(item.get('created_at') or ''))
     alerts: list[dict] = []
     for index, inspection in enumerate(ordered):
-        alerts.extend(check_cpk(ordered, index, cfg))
-        alerts.extend(check_control_violation(inspection, cfg))
-        alerts.extend(check_defect_concentration(inspection, cfg))
-        alerts.extend(check_pass_rate_drop(ordered, index, cfg))
-        alerts.extend(check_consecutive_out_of_spec(ordered, index, cfg))
+        if 'cpk_below_threshold' in cfg:
+            alerts.extend(check_cpk(ordered, index, cfg))
+        if 'control_violation' in cfg:
+            alerts.extend(check_control_violation(inspection, cfg))
+        if 'defect_concentration' in cfg:
+            alerts.extend(check_defect_concentration(inspection, cfg))
+        if 'pass_rate_drop' in cfg:
+            alerts.extend(check_pass_rate_drop(ordered, index, cfg))
+        if 'consecutive_out_of_spec' in cfg:
+            alerts.extend(check_consecutive_out_of_spec(ordered, index, cfg))
 
     # 同一指纹只保留一条
     unique: dict[str, dict] = {}
@@ -342,7 +379,7 @@ def evaluate_alerts(inspections: list[dict], config: dict | None = None) -> list
     result = list(unique.values())
 
     # 单批告警上限：按级别排序后裁剪，避免一次扫描刷出几十条噪声
-    limit = int((config or {}).get('max_per_inspection') or 0)
+    limit = int((config or {}).get(MAX_PER_INSPECTION_KEY) or 0)
     if not limit:
         limit = MAX_ALERTS_PER_INSPECTION
     per_inspection: dict[str, int] = {}

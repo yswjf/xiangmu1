@@ -13,6 +13,9 @@ from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserO
 
 router = APIRouter(prefix="/auth", tags=["认证"])
 
+#: 自助注册一律分配的角色；管理员账号由 seed 脚本单独开通
+DEFAULT_REGISTER_ROLE = 'engineer'
+
 
 @router.post("/register", response_model=UserOut, summary="注册用户")
 def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> User:
@@ -22,7 +25,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> User:
     user = User(
         username=payload.username,
         password_hash=hash_password(payload.password),
-        role=payload.role,
+        # 角色固定由服务端分配：客户端无法自行提权成 admin / quality_manager
+        role=DEFAULT_REGISTER_ROLE,
         full_name=payload.full_name or payload.username,
     )
     db.add(user)

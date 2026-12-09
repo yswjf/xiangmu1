@@ -26,6 +26,8 @@ function pickMetric(metrics, keys, fallback = null) {
 
 /** 把 0~1 的比例统一为百分比展示 */
 function pctText(value) {
+  // null / undefined 表示该指标本次不适用（未测量），显示 '-' 而不是 0%
+  if (value === null || value === undefined || value === '') return '-';
   const n = Number(value);
   if (!Number.isFinite(n)) return '-';
   return `${(n <= 1 ? n * 100 : n).toFixed(1)}%`;

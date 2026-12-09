@@ -48,7 +48,7 @@ jobs:
       - name: 单元测试与覆盖率（全局防倒退）
         working-directory: backend
         run: |
-          pytest -q --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=20
+          pytest -q --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=40
 
       - name: 核心算法覆盖率门槛
         working-directory: backend

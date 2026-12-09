@@ -63,7 +63,7 @@ def health() -> dict:
         "status": "ok" if db_ok else "degraded",
         "db": db_ok,
         "redis": redis_ok,
-        "llm": "configured" if settings.deepseek_api_key else "mock",
+        "llm": "configured" if settings.resolved_llm_api_key else "mock",
         "embedding": settings.embedding_provider,
         "version": f"{settings.app_name} {settings.app_env}",
     }

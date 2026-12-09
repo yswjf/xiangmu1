@@ -45,10 +45,19 @@ class Settings(BaseSettings):
     bootstrap_admin_username: str = "admin"
     bootstrap_admin_password: str = "admin12345"
 
-    # ---------- 大模型（DeepSeek，OpenAI 兼容协议） ----------
-    deepseek_api_key: str = ""
-    deepseek_base_url: str = "https://api.deepseek.com"
-    llm_model: str = "deepseek-chat"
+    # ---------- 大模型（OpenAI 兼容协议） ----------
+    # 统一的 LLM_* 配置项；兼容旧的 DEEPSEEK_* 命名（后者作为回退）。
+    # 已验证可用的接入方：
+    #   阿里云百炼 / 通义千问：
+    #     LLM_API_KEY=sk-...
+    #     LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+    #     LLM_MODEL=qwen-plus
+    #   DeepSeek：
+    #     LLM_BASE_URL=https://api.deepseek.com
+    #     LLM_MODEL=deepseek-chat
+    llm_api_key: str = ""
+    llm_base_url: str = ""
+    llm_model: str = "qwen-plus"
     llm_reasoner_model: str = "deepseek-reasoner"
     llm_temperature: float = 0.2
     llm_max_tokens: int = 2048
@@ -56,6 +65,9 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2
     # 供 LLM 内部调用时区分"演示模式"（无 key 时的降级提示词）
     llm_mock_enabled: bool = True
+    # 旧命名，保留兼容（LLM_* 为空时回退到这两个）
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = ""
 
     # ---------- 向量 / Embedding ----------
     # local: 本地 sentence-transformers（BAAI/bge-small-zh-v1.5）
@@ -102,6 +114,27 @@ class Settings(BaseSettings):
     data_dir: str = "/data"
     upload_dir: str = "/data/uploads"
     web_dir: str = str(BASE_DIR / "web")
+
+    @property
+    def resolved_llm_api_key(self) -> str:
+        """返回实际生效的大模型 API Key。
+
+        优先使用统一的 ``LLM_API_KEY``，为空时回退到旧命名 ``DEEPSEEK_API_KEY``。
+
+        :return: API Key 字符串，未配置时为空串
+        """
+        return self.llm_api_key.strip() or self.deepseek_api_key.strip()
+
+    @property
+    def resolved_llm_base_url(self) -> str:
+        """返回实际生效的大模型 Base URL（OpenAI 兼容协议根地址）。
+
+        优先使用 ``LLM_BASE_URL``，为空时回退到 ``DEEPSEEK_BASE_URL``。
+
+        :return: Base URL（不含结尾斜杠）
+        """
+        raw = self.llm_base_url.strip() or self.deepseek_base_url.strip()
+        return raw.rstrip('/') or 'https://api.deepseek.com'
 
     @property
     def sqlalchemy_url(self) -> str:

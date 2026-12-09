@@ -17,9 +17,11 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from app.services.quality.spc import (  # noqa: E402
+    SPC_CONSTANTS,
     analyze_inspection,
     compute_capability,
     judge_item,
+    spc_constants,
     xbar_r_chart,
 )
 
@@ -155,11 +157,10 @@ def test_xbar_r_chart_detects_point_beyond_limit() -> None:
     assert _approx(chart["cl"], 15.6)
     assert chart["points"] == [12.0, 12.0, 12.0, 12.0, 30.0]
     assert chart["ucl"] > chart["cl"] > chart["lcl"]
-    assert len(chart["violations"]) == 1
-    violation = chart["violations"][0]
-    assert violation["rule"] == "beyond_control_limit"
-    assert violation["index"] == 4
-    assert "超出" in violation["description"]
+    beyond = [item for item in chart["violations"] if item["rule"] == "beyond_control_limit"]
+    assert beyond, "30.0 的点应超出控制限"
+    assert 4 in [item["index"] for item in beyond]
+    assert "超出" in next(item for item in beyond if item["index"] == 4)["description"]
 
 
 def test_xbar_r_chart_detects_nine_points_same_side() -> None:
@@ -188,9 +189,9 @@ def test_xbar_r_chart_detects_six_points_trend() -> None:
     )
     chart = xbar_r_chart(values, subgroup=5)
     assert chart["points"] == [10.0, 11.0, 12.0, 13.0, 14.0, 15.0]
-    assert len(chart["violations"]) == 1
-    violation = chart["violations"][0]
-    assert violation["rule"] == "run_6_trend"
+    trend = [item for item in chart["violations"] if item["rule"] == "run_6_trend"]
+    assert len(trend) == 1
+    violation = trend[0]
     assert violation["index"] == 5
     assert "递增" in violation["description"]
 
@@ -201,6 +202,157 @@ def test_xbar_r_chart_handles_empty_input() -> None:
     assert chart["points"] == []
     assert chart["violations"] == []
     assert chart["cl"] == 0.0
+
+
+def _subgroup(mean: float, spread: float = 1.0) -> list[float]:
+    """构造以 ``mean`` 为中心、极差为 ``2 * spread`` 的子组。
+
+    :param mean: 子组均值
+    :param spread: 极差的一半
+    :return: 子组的实测值列表
+    """
+    return [mean - spread, mean, mean, mean, mean + spread]
+
+
+def _rules(chart: dict) -> list[str]:
+    """取出控制图判异规则名列表。
+
+    :param chart: 控制图结果
+    :return: 规则名列表
+    """
+    return [item["rule"] for item in chart["violations"]]
+
+
+def test_spc_constants_cover_standard_range() -> None:
+    """标准常数表覆盖 n=2..10，且取值为标准 AIAG 数值。"""
+    assert sorted(SPC_CONSTANTS) == list(range(2, 11))
+    assert SPC_CONSTANTS[5]["A2"] == 0.577
+    assert SPC_CONSTANTS[5]["d2"] == 2.326
+    assert SPC_CONSTANTS[5]["D3"] == 0.0
+    assert SPC_CONSTANTS[5]["D4"] == 2.114
+    assert SPC_CONSTANTS[3]["A2"] == 1.023
+    assert SPC_CONSTANTS[3]["D4"] == 2.574
+
+
+def test_spc_constants_extrapolates_out_of_range() -> None:
+    """子组容量超出常数表时按 n=10 外推。"""
+    constants = spc_constants(15)
+    assert constants == SPC_CONSTANTS[10]
+
+
+def test_xbar_r_chart_uses_standard_a2_limits() -> None:
+    """X-bar 控制限按标准公式 UCL = X̿ + A2 * R-bar 计算。"""
+    values = [10.0, 11.0, 12.0, 13.0, 14.0] * 2 + [20.0, 21.0, 22.0, 23.0, 24.0]
+    chart = xbar_r_chart(values, subgroup=5)
+    expected_cl = 230.0 / 15.0
+    expected_rbar = 4.0
+    assert _approx(chart["cl"], expected_cl)
+    assert _approx(chart["rcl"], expected_rbar)
+    assert _approx(chart["ucl"], expected_cl + 0.577 * expected_rbar)
+    assert _approx(chart["lcl"], expected_cl - 0.577 * expected_rbar)
+    # sigma 估计与分区边界
+    assert _approx(chart["sigma"], expected_rbar / 2.326)
+    assert _approx(chart["ucl_2sigma"], chart["cl"] + 2.0 * chart["sigma_xbar"])
+    assert _approx(chart["lcl_2sigma"], chart["cl"] - 2.0 * chart["sigma_xbar"])
+    assert chart["lcl_2sigma"] > chart["lcl"]
+
+
+def test_xbar_r_chart_detects_three_sigma_shift() -> None:
+    """过程发生约 3σ 漂移时必须被判异（旧公式因为控制限过宽会漏检）。"""
+    d2 = SPC_CONSTANTS[5]["d2"]
+    rbar = 2.0
+    sigma = rbar / d2
+    shift = 3.0 * sigma
+    values = [value for _ in range(8) for value in _subgroup(10.0)]
+    values += [value + shift for _ in range(4) for value in _subgroup(10.0)]
+    chart = xbar_r_chart(values, subgroup=5)
+    assert _approx(chart["sigma"], sigma)
+    # 漂移后的点（10 + 3σ）必须超出按 A2 计算的控制限
+    assert 10.0 + shift > chart["ucl"]
+    assert "beyond_control_limit" in _rules(chart)
+
+
+def test_xbar_r_chart_reports_r_chart_fields() -> None:
+    """R 图控制限按 D3/D4 计算，并单独返回 R 图判异。"""
+    values = [value for _ in range(4) for value in _subgroup(10.0)]
+    chart = xbar_r_chart(values, subgroup=5)
+    assert chart["rcl"] == 2.0
+    assert _approx(chart["rucl"], 2.114 * chart["rcl"])
+    assert _approx(chart["rlcl"], 0.0 * chart["rcl"])
+    assert chart["r_points"] == [2.0, 2.0, 2.0, 2.0]
+    assert chart["r_violations"] == []
+
+
+def test_xbar_r_chart_detects_r_beyond_control_limit() -> None:
+    """极差超出 R 图控制限时单独报 r_beyond_control_limit。"""
+    values = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0]
+    chart = xbar_r_chart(values, subgroup=3)
+    assert _approx(chart["rcl"], 10.0 / 3.0)
+    assert _approx(chart["rucl"], 2.574 * chart["rcl"])
+    rules = [item["rule"] for item in chart["r_violations"]]
+    assert "r_beyond_control_limit" in rules
+
+
+def test_xbar_r_chart_uses_constants_of_actual_subgroup_size() -> None:
+    """子组容量不是 5 时使用对应 n 的标准常数。"""
+    values = [0.0, 1.0, 2.0, 0.0, 1.0, 2.0]
+    chart = xbar_r_chart(values, subgroup=3)
+    expected_cl = sum(values) / len(values)
+    expected_rbar = 2.0
+    assert _approx(chart["cl"], expected_cl)
+    assert _approx(chart["rcl"], expected_rbar)
+    assert _approx(chart["ucl"], expected_cl + 1.023 * expected_rbar)
+    assert _approx(chart["lcl"], expected_cl - 1.023 * expected_rbar)
+    assert _approx(chart["rucl"], 2.574 * expected_rbar)
+    assert _approx(chart["rlcl"], 0.0 * expected_rbar)
+
+
+def test_xbar_r_chart_detects_two_of_three_beyond_two_sigma() -> None:
+    """连续 3 点中有 2 点超出 2σ 分区（同一侧）时报 run_2_of_3_beyond_2sigma。"""
+    values = [value for mean in [10.0, 10.2] * 5 for value in _subgroup(mean)]
+    values += [value for _ in range(2) for value in _subgroup(11.2)]
+    chart = xbar_r_chart(values, subgroup=5)
+    assert "run_2_of_3_beyond_2sigma" in _rules(chart)
+    violation = next(
+        item for item in chart["violations"] if item["rule"] == "run_2_of_3_beyond_2sigma"
+    )
+    assert violation["index"] == 11
+    assert "2σ" in violation["description"]
+
+
+def test_xbar_r_chart_detects_four_of_five_beyond_one_sigma() -> None:
+    """连续 5 点中有 4 点超出 1σ 分区（同一侧）时报 run_4_of_5_beyond_1sigma。"""
+    values = [value for _ in range(8) for value in _subgroup(10.6)]
+    values += [value for _ in range(8) for value in _subgroup(9.4)]
+    chart = xbar_r_chart(values, subgroup=5)
+    assert "run_4_of_5_beyond_1sigma" in _rules(chart)
+    violation = next(
+        item for item in chart["violations"] if item["rule"] == "run_4_of_5_beyond_1sigma"
+    )
+    assert violation["index"] == 4
+    assert "1σ" in violation["description"]
+
+
+def test_xbar_r_chart_detects_eight_points_on_both_sides() -> None:
+    """连续 8 点落在中心线两侧（1σ 区外）时报 run_8_both_sides。"""
+    values = []
+    for index in range(8):
+        values += _subgroup(10.6 if index % 2 == 0 else 9.4)
+    chart = xbar_r_chart(values, subgroup=5)
+    assert "run_8_both_sides" in _rules(chart)
+    violation = next(item for item in chart["violations"] if item["rule"] == "run_8_both_sides")
+    assert violation["index"] == 7
+    assert "两侧" in violation["description"]
+
+
+def test_xbar_r_chart_detects_fifteen_points_within_one_sigma() -> None:
+    """连续 15 点落在中心线 ±1σ 内时报 run_15_within_1sigma。"""
+    values = [value for _ in range(15) for value in _subgroup(10.0)]
+    chart = xbar_r_chart(values, subgroup=5)
+    assert "run_15_within_1sigma" in _rules(chart)
+    violation = next(item for item in chart["violations"] if item["rule"] == "run_15_within_1sigma")
+    assert violation["index"] == 14
+    assert "±1σ" in violation["description"]
 
 
 def test_analyze_inspection_aggregates_by_characteristic() -> None:

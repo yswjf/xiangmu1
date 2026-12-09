@@ -15,16 +15,63 @@ if TYPE_CHECKING:  # pragma: no cover - 仅用于类型检查
 
 logger = get_logger(__name__)
 
-#: R 图常数 D4（控制上限系数），任务书指定采用 n=5 的取值
-D4_CONSTANT: float = 3.267
-#: R 图常数 D3（控制下限系数）
-D3_CONSTANT: float = 0.0
+#: AIAG/AS9100 标准 SPC 常数表，键为子组容量 n。
+#: d2/d3/c4 用于由 R-bar 估计过程标准差，A2 用于 X-bar 图控制限，
+#: A3/B3/B4/B5/B6 用于 S 图（标准差图），D3/D4 用于 R 图控制限。
+SPC_CONSTANTS: dict[int, dict[str, float]] = {
+    2: {
+        'd2': 1.128, 'd3': 0.853, 'c4': 0.797, 'A2': 1.880, 'A3': 2.659,
+        'B3': 0.000, 'B4': 3.267, 'B5': 0.000, 'B6': 2.606, 'D3': 0.000, 'D4': 3.267,
+    },
+    3: {
+        'd2': 1.693, 'd3': 0.888, 'c4': 0.886, 'A2': 1.023, 'A3': 1.954,
+        'B3': 0.000, 'B4': 2.568, 'B5': 0.000, 'B6': 2.276, 'D3': 0.000, 'D4': 2.574,
+    },
+    4: {
+        'd2': 2.059, 'd3': 0.880, 'c4': 0.921, 'A2': 0.729, 'A3': 1.628,
+        'B3': 0.000, 'B4': 2.266, 'B5': 0.000, 'B6': 2.088, 'D3': 0.000, 'D4': 2.282,
+    },
+    5: {
+        'd2': 2.326, 'd3': 0.864, 'c4': 0.940, 'A2': 0.577, 'A3': 1.427,
+        'B3': 0.000, 'B4': 2.089, 'B5': 0.000, 'B6': 1.964, 'D3': 0.000, 'D4': 2.114,
+    },
+    6: {
+        'd2': 2.534, 'd3': 0.848, 'c4': 0.953, 'A2': 0.483, 'A3': 1.287,
+        'B3': 0.080, 'B4': 1.970, 'B5': 0.248, 'B6': 1.874, 'D3': 0.223, 'D4': 2.004,
+    },
+    7: {
+        'd2': 2.704, 'd3': 0.833, 'c4': 0.963, 'A2': 0.419, 'A3': 1.182,
+        'B3': 0.136, 'B4': 1.882, 'B5': 0.323, 'B6': 1.806, 'D3': 0.361, 'D4': 1.924,
+    },
+    8: {
+        'd2': 2.847, 'd3': 0.820, 'c4': 0.972, 'A2': 0.373, 'A3': 1.099,
+        'B3': 0.185, 'B4': 1.815, 'B5': 0.390, 'B6': 1.751, 'D3': 0.470, 'D4': 1.864,
+    },
+    9: {
+        'd2': 2.970, 'd3': 0.808, 'c4': 0.978, 'A2': 0.337, 'A3': 1.032,
+        'B3': 0.229, 'B4': 1.761, 'B5': 0.454, 'B6': 1.707, 'D3': 0.555, 'D4': 1.816,
+    },
+    10: {
+        'd2': 3.078, 'd3': 0.797, 'c4': 0.984, 'A2': 0.308, 'A3': 0.975,
+        'B3': 0.267, 'B4': 1.716, 'B5': 0.510, 'B6': 1.670, 'D3': 0.626, 'D4': 1.777,
+    },
+}
+#: 常数表覆盖的最大子组容量（超出该范围按 n=10 的常数外推）
+MAX_CONSTANTS_SUBGROUP: int = 10
 #: 默认子组容量
 DEFAULT_SUBGROUP: int = 5
 #: 连续同侧判异的点数（Nelson 规则 2）
 RUN_SIDE_LIMIT: int = 9
 #: 连续递增/递减判异的点数（Nelson 规则 3）
 RUN_TREND_LIMIT: int = 6
+#: 2/3 点超出 2σ 的窗口长度
+RUN_2_OF_3_LIMIT: int = 3
+#: 4/5 点超出 1σ 的窗口长度
+RUN_4_OF_5_LIMIT: int = 5
+#: 连续落在中心线两侧（1σ 区外）的点数（Nelson 规则 5）
+RUN_BOTH_SIDES_LIMIT: int = 8
+#: 连续落在中心线 ±1σ 内的点数（Nelson 规则 6，区域 C）
+RUN_WITHIN_1SIGMA_LIMIT: int = 15
 
 def _to_float(value: Any) -> float | None:
     """把任意输入安全地转换为 float。
@@ -192,17 +239,189 @@ def _group_values(values: list[float], subgroup: int) -> list[list[float]]:
     return [group for group in groups if len(group) >= 2]
 
 
+def spc_constants(subgroup: int) -> dict[str, float]:
+    """取子组容量对应的标准 SPC 常数。
+
+    常数取自 AIAG/AS9100 标准表（见 :data:`SPC_CONSTANTS`）。子组容量超出
+    表范围（2~10）时按 n=10 的常数外推，并记录告警日志提示外推风险。
+
+    :param subgroup: 子组容量
+    :return: 常数字典（含 d2/d3/c4/A2/A3/B3/B4/B5/B6/D3/D4）
+    """
+    size = max(2, int(subgroup or DEFAULT_SUBGROUP))
+    if size in SPC_CONSTANTS:
+        return dict(SPC_CONSTANTS[size])
+    logger.warning(
+        '子组容量 n=%s 超出标准 SPC 常数表范围（2~%s），按 n=%s 的常数外推',
+        size,
+        MAX_CONSTANTS_SUBGROUP,
+        MAX_CONSTANTS_SUBGROUP,
+    )
+    return dict(SPC_CONSTANTS[MAX_CONSTANTS_SUBGROUP])
+
+
+def _run_2_of_3_beyond_2sigma(
+    points: list[float], ucl: float, lcl: float, ucl_2sigma: float, lcl_2sigma: float
+) -> list[dict]:
+    """判异规则：连续 3 点中有 2 点超出 2σ 分区（同一侧），或连续 3 点全部超出控制限。
+
+    :param points: X-bar 序列
+    :param ucl: X-bar 控制上限
+    :param lcl: X-bar 控制下限
+    :param ucl_2sigma: 2σ 分区上边界
+    :param lcl_2sigma: 2σ 分区下边界
+    :return: 判异列表
+    """
+    violations: list[dict] = []
+    for end in range(RUN_2_OF_3_LIMIT - 1, len(points)):
+        window = points[end - RUN_2_OF_3_LIMIT + 1 : end + 1]
+        above = sum(1 for value in window if value > ucl_2sigma)
+        below = sum(1 for value in window if value < lcl_2sigma)
+        outside = sum(1 for value in window if value > ucl or value < lcl)
+        if above < 2 and below < 2 and outside < RUN_2_OF_3_LIMIT:
+            continue
+        if above >= 2:
+            detail = f'连续3点中有{above}点超出2σ分区上侧'
+        elif below >= 2:
+            detail = f'连续3点中有{below}点超出2σ分区下侧'
+        else:
+            detail = '连续3点全部超出控制限'
+        violations.append(
+            {
+                "index": end,
+                "rule": "run_2_of_3_beyond_2sigma",
+                "chart": "xbar",
+                "description": (
+                    f'第{end - RUN_2_OF_3_LIMIT + 2}~{end + 1}点：{detail}'
+                    f'（UCL={ucl:.4f}，LCL={lcl:.4f}）'
+                ),
+            }
+        )
+    return violations
+
+
+def _run_4_of_5_beyond_1sigma(points: list[float], ucl_1sigma: float, lcl_1sigma: float) -> list[dict]:
+    """判异规则：连续 5 点中有 4 点超出 1σ 分区（同一侧）。
+
+    :param points: X-bar 序列
+    :param ucl_1sigma: 1σ 分区上边界
+    :param lcl_1sigma: 1σ 分区下边界
+    :return: 判异列表
+    """
+    violations: list[dict] = []
+    for end in range(RUN_4_OF_5_LIMIT - 1, len(points)):
+        window = points[end - RUN_4_OF_5_LIMIT + 1 : end + 1]
+        above = sum(1 for value in window if value > ucl_1sigma)
+        below = sum(1 for value in window if value < lcl_1sigma)
+        if above < 4 and below < 4:
+            continue
+        side_text = "上" if above >= 4 else "下"
+        count = above if above >= 4 else below
+        violations.append(
+            {
+                "index": end,
+                "rule": "run_4_of_5_beyond_1sigma",
+                "chart": "xbar",
+                "description": (
+                    f'第{end - RUN_4_OF_5_LIMIT + 2}~{end + 1}点中有{count}点超出1σ分区{side_text}侧'
+                    f'（UCL(1σ)={ucl_1sigma:.4f}，LCL(1σ)={lcl_1sigma:.4f}）'
+                ),
+            }
+        )
+    return violations
+
+
+def _run_8_both_sides(points: list[float], cl: float, sigma_xbar: float) -> list[dict]:
+    """判异规则：连续 8 点落在中心线两侧（没有任何一点落在中心线 ±1σ 内）。
+
+    :param points: X-bar 序列
+    :param cl: 中心线
+    :param sigma_xbar: X-bar 图的 σ（子组均值的标准误）
+    :return: 判异列表
+    """
+    violations: list[dict] = []
+    run = 0
+    start = 0
+    for index, value in enumerate(points):
+        if abs(value - cl) > sigma_xbar:
+            run += 1
+            if run == 1:
+                start = index
+        else:
+            run = 0
+        if run == RUN_BOTH_SIDES_LIMIT:
+            violations.append(
+                {
+                    "index": index,
+                    "rule": "run_8_both_sides",
+                    "chart": "xbar",
+                    "description": (
+                        f'第{start + 1}~{index + 1}点连续{RUN_BOTH_SIDES_LIMIT}点落在中心线两侧'
+                        f'（无点落在中心线±1σ 内，CL={cl:.4f}）'
+                    ),
+                }
+            )
+            run = 0
+    return violations
+
+
+def _run_15_within_1sigma(points: list[float], cl: float, sigma_xbar: float) -> list[dict]:
+    """判异规则：连续 15 点落在中心线 ±1σ 内（区域 C）。
+
+    :param points: X-bar 序列
+    :param cl: 中心线
+    :param sigma_xbar: X-bar 图的 σ（子组均值的标准误）
+    :return: 判异列表
+    """
+    violations: list[dict] = []
+    run = 0
+    start = 0
+    for index, value in enumerate(points):
+        if abs(value - cl) <= sigma_xbar:
+            run += 1
+            if run == 1:
+                start = index
+        else:
+            run = 0
+        if run == RUN_WITHIN_1SIGMA_LIMIT:
+            violations.append(
+                {
+                    "index": index,
+                    "rule": "run_15_within_1sigma",
+                    "chart": "xbar",
+                    "description": (
+                        f'第{start + 1}~{index + 1}点连续{RUN_WITHIN_1SIGMA_LIMIT}点落在中心线±1σ 内'
+                        f'（区域 C，CL={cl:.4f}）'
+                    ),
+                }
+            )
+            run = 0
+    return violations
+
+
 def xbar_r_chart(values: list[float], subgroup: int = DEFAULT_SUBGROUP) -> dict:
-    """X-bar/R 控制图统计。
+    """X-bar/R 控制图统计（按 AIAG/AS9100 标准控制限）。
 
-    返回 ``{'cl','ucl','lcl','points','violations'}``：
+    返回 ``{'cl','ucl','lcl','points','violations','rcl','rucl','rlcl','r_violations',...}``：
 
-    - ``points`` 为各子组的 X-bar 序列（即图上的点）；
-    - ``cl`` 为参与作图样本的总均值；
-    - 控制限按任务书约定 ``ucl = cl + D4 * (R-bar / sqrt(n))``、``lcl = cl - D4 * (R-bar / sqrt(n))``；
-    - ``violations`` 每项形如 ``{'index','rule','description'}``，rule 取值：
-      ``beyond_control_limit``（点超出控制限）、``run_9_same_side``（连续 9 点同侧）、
-      ``run_6_trend``（连续 6 点递增或递减）。
+    - ``points`` 为各子组的 X-bar 序列（即图上的点），``r_points`` 为各子组的极差；
+    - ``cl`` 为参与作图样本的总均值（中心线）；
+    - X-bar 控制限按标准公式 ``UCL = X̿ + A2 * R-bar``、``LCL = X̿ - A2 * R-bar``，
+      ``A2`` 取自标准常数表（见 :func:`spc_constants`），随子组容量变化；
+    - R 图控制限 ``RUCL = D4 * R-bar``、``RLCL = D3 * R-bar``，``R-bar`` 为各子组极差的均值；
+    - ``sigma`` 为过程标准差估计 ``R-bar / d2``；``sigma_xbar`` 为 X-bar 图的分区 σ
+      （子组均值的标准误，取 ``A2 * R-bar / 3``，保证 3σ 分区边界与控制限严格一致）；
+    - ``ucl_1sigma`` / ``lcl_1sigma``、``ucl_2sigma`` / ``lcl_2sigma`` 为围绕中心线的
+      1σ、2σ 分区边界（区域 C 与区域 A），供分区判异规则使用；
+    - ``violations`` 为 X-bar 图判异，``r_violations`` 为 R 图判异，两者每项形如
+      ``{'index','rule','description'}``（另附 ``chart`` 标记所属图）。
+      X-bar 图的 rule 取值：``beyond_control_limit``（点超出控制限）、
+      ``run_9_same_side``（连续 9 点同侧）、``run_6_trend``（连续 6 点递增或递减）、
+      ``run_2_of_3_beyond_2sigma``（连续 3 点中 2 点超出 2σ）、
+      ``run_4_of_5_beyond_1sigma``（连续 5 点中 4 点超出 1σ）、
+      ``run_8_both_sides``（连续 8 点落在中心线两侧）、
+      ``run_15_within_1sigma``（连续 15 点落在中心线 ±1σ 内）；
+      R 图的 rule 取值：``r_beyond_control_limit``（极差超出 R 图控制限）。
 
     :param values: 按时间顺序排列的实测值
     :param subgroup: 子组容量
@@ -211,16 +430,50 @@ def xbar_r_chart(values: list[float], subgroup: int = DEFAULT_SUBGROUP) -> dict:
     samples = _clean_values(values)
     size = max(2, int(subgroup or DEFAULT_SUBGROUP))
     groups = _group_values(samples, size)
+    constants = spc_constants(size)
     if not groups:
-        return {"cl": 0.0, "ucl": 0.0, "lcl": 0.0, "points": [], "violations": []}
+        return {
+            "cl": 0.0,
+            "ucl": 0.0,
+            "lcl": 0.0,
+            "points": [],
+            "violations": [],
+            "rcl": 0.0,
+            "rucl": 0.0,
+            "rlcl": 0.0,
+            "r_points": [],
+            "r_violations": [],
+            "sigma": 0.0,
+            "sigma_xbar": 0.0,
+            "ucl_1sigma": 0.0,
+            "lcl_1sigma": 0.0,
+            "ucl_2sigma": 0.0,
+            "lcl_2sigma": 0.0,
+            "constants": constants,
+        }
     charted = [value for group in groups for value in group]
     points = [sum(group) / len(group) for group in groups]
     ranges = [max(group) - min(group) for group in groups]
     cl = sum(charted) / len(charted)
     rbar = sum(ranges) / len(ranges)
-    margin = D4_CONSTANT * (rbar / math.sqrt(size))
-    ucl = cl + margin
-    lcl = cl - margin
+    d2 = constants["d2"]
+    a2 = constants["A2"]
+    d3 = constants["D3"]
+    d4 = constants["D4"]
+    # 过程标准差估计（由 R-bar 反推）与 X-bar 图的分区 σ
+    sigma = rbar / d2 if d2 else 0.0
+    sigma_xbar = a2 * rbar / 3.0
+    # X-bar 图控制限：UCL = X̿ + A2 * R-bar
+    ucl = cl + a2 * rbar
+    lcl = cl - a2 * rbar
+    # R 图控制限：RUCL = D4 * R-bar，RLCL = D3 * R-bar
+    rcl = rbar
+    rucl = d4 * rbar
+    rlcl = d3 * rbar
+    ucl_1sigma = cl + sigma_xbar
+    lcl_1sigma = cl - sigma_xbar
+    ucl_2sigma = cl + 2.0 * sigma_xbar
+    lcl_2sigma = cl - 2.0 * sigma_xbar
     violations: list[dict] = []
 
     # 规则 1：任一点超出 UCL / LCL
@@ -231,6 +484,7 @@ def xbar_r_chart(values: list[float], subgroup: int = DEFAULT_SUBGROUP) -> dict:
                 {
                     "index": index,
                     "rule": "beyond_control_limit",
+                    "chart": "xbar",
                     "description": (
                         f"第{index + 1}点超出{side_text}控制限"
                         f"（点值={point:.4f}，UCL={ucl:.4f}，LCL={lcl:.4f}）"
@@ -260,6 +514,7 @@ def xbar_r_chart(values: list[float], subgroup: int = DEFAULT_SUBGROUP) -> dict:
                 {
                     "index": index,
                     "rule": "run_9_same_side",
+                    "chart": "xbar",
                     "description": (
                         f"第{start + 1}~{index + 1}点连续{RUN_SIDE_LIMIT}点位于中心线"
                         f"{side_text}侧（CL={cl:.4f}）"
@@ -293,6 +548,7 @@ def xbar_r_chart(values: list[float], subgroup: int = DEFAULT_SUBGROUP) -> dict:
                 {
                     "index": index,
                     "rule": "run_6_trend",
+                    "chart": "xbar",
                     "description": (
                         f"第{trend_start + 1}~{index + 1}点连续{RUN_TREND_LIMIT}点{trend_text}"
                     ),
@@ -301,12 +557,47 @@ def xbar_r_chart(values: list[float], subgroup: int = DEFAULT_SUBGROUP) -> dict:
             increasing = 1
             decreasing = 1
 
+    # 规则 4~7：基于 1σ / 2σ 分区的判异规则
+    violations.extend(_run_2_of_3_beyond_2sigma(points, ucl, lcl, ucl_2sigma, lcl_2sigma))
+    violations.extend(_run_4_of_5_beyond_1sigma(points, ucl_1sigma, lcl_1sigma))
+    violations.extend(_run_8_both_sides(points, cl, sigma_xbar))
+    violations.extend(_run_15_within_1sigma(points, cl, sigma_xbar))
+
+    # R 图判异：极差超出 R 图控制限
+    r_violations: list[dict] = []
+    for index, value in enumerate(ranges):
+        if value > rucl or value < rlcl:
+            side_text = "上" if value > rucl else "下"
+            r_violations.append(
+                {
+                    "index": index,
+                    "rule": "r_beyond_control_limit",
+                    "chart": "r",
+                    "description": (
+                        f"第{index + 1}组极差超出{side_text}控制限"
+                        f"（R={value:.4f}，RUCL={rucl:.4f}，RLCL={rlcl:.4f}）"
+                    ),
+                }
+            )
+
     return {
         "cl": cl,
         "ucl": ucl,
         "lcl": lcl,
         "points": points,
         "violations": violations,
+        "rcl": rcl,
+        "rucl": rucl,
+        "rlcl": rlcl,
+        "r_points": ranges,
+        "r_violations": r_violations,
+        "sigma": sigma,
+        "sigma_xbar": sigma_xbar,
+        "ucl_1sigma": ucl_1sigma,
+        "lcl_1sigma": lcl_1sigma,
+        "ucl_2sigma": ucl_2sigma,
+        "lcl_2sigma": lcl_2sigma,
+        "constants": constants,
     }
 
 
